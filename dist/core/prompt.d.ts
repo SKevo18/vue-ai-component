@@ -6,6 +6,8 @@ export interface PromptSkill {
     name: string;
     description?: string;
     uri: string;
+    /** the MCP server id of a skill that a server serves */
+    server?: string;
 }
 export interface PromptInput {
     appName: string;

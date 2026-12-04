@@ -42,6 +42,26 @@ export type McpResourceContents = {
     mimeType?: string;
     blob: string;
 };
+/** the Skills extension (SEP-2640). Servers that declare it serve skills/list and skills/get. */
+export declare const SKILLS_EXTENSION = "io.modelcontextprotocol/skills";
+export interface McpSkillFile {
+    uri: string;
+    /** `sha256:` and the lowercase hex digest of the file's bytes */
+    digest: string;
+    size: number;
+}
+export interface McpSkill {
+    /** the skill's SKILL.md */
+    uri: string;
+    frontmatter: {
+        name: string;
+        description: string;
+        [key: string]: unknown;
+    };
+    /** every file of the skill, or "dynamic" for generated content without digests */
+    resources: McpSkillFile[] | "dynamic";
+    _meta?: Record<string, unknown>;
+}
 export type McpContent = {
     type: "text";
     text: string;
@@ -79,6 +99,7 @@ export interface McpServerInfo {
     capabilities: Record<string, unknown>;
     instructions?: string;
 }
+export declare function declaresSkills(info: McpServerInfo | null | undefined): boolean;
 export type McpErrorKind = "rpc" | "http" | "network" | "aborted" | "protocol";
 export declare class McpError extends Error {
     readonly kind: McpErrorKind;

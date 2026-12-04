@@ -24,6 +24,8 @@ export interface ReadOptions {
     offset?: number;
     limit?: number;
     page?: number;
+    /** the MCP server of a skill file that several servers serve */
+    server?: string;
     signal?: AbortSignal;
 }
 export interface ReadResult extends NamespaceContent {
@@ -46,12 +48,20 @@ export declare function textChunk(text: string, offset: number, limit: number): 
     totalChars: number;
     nextOffset?: number;
 };
+export declare const TEXT_TYPES: RegExp;
 export interface NamespaceRegistryOptions {
     mcp: {
         readResource(uri: string, options?: {
             signal?: AbortSignal;
         }): Promise<McpResourceContents[]>;
     } | null;
+    /** loads skill files with their checks, and resolves to null for every other URI */
+    skills?: {
+        read(uri: string, options: {
+            server?: string;
+            signal?: AbortSignal;
+        }): Promise<NamespaceContent | null>;
+    };
     prepareImage(image: ImageContent): Promise<ImageContent>;
 }
 export declare function createNamespaceRegistry(options: NamespaceRegistryOptions): NamespaceRegistry;

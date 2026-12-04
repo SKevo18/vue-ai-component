@@ -4,6 +4,7 @@ import type { NamespaceRegistry } from "../core/namespaces";
 import type { HarnessTool } from "../core/tools";
 import type { Locale } from "../i18n";
 import type { McpServers } from "../mcp/servers";
+import type { Skills } from "./skills";
 import type { AiOptions, AiState, PickerItem } from "./types";
 export interface Catalog {
     tools(refresh?: boolean): Promise<HarnessTool[]>;
@@ -14,8 +15,9 @@ export interface Catalog {
 interface Dependencies {
     servers: McpServers;
     namespaces: NamespaceRegistry;
+    skills: Skills;
     locale(): Locale;
     contextItems: ComputedRef<ResourceRef[]>;
 }
-export declare function createCatalog(state: AiState, options: AiOptions, { servers, namespaces, locale, contextItems }: Dependencies): Catalog;
+export declare function createCatalog(state: AiState, options: AiOptions, { servers, namespaces, skills, locale, contextItems }: Dependencies): Catalog;
 export {};
