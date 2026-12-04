@@ -2,7 +2,7 @@
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { createMcpClient, type McpClient } from "../src/mcp/client";
 import { mcpHarnessTool, toolApproval } from "../src/mcp/tools";
-import { McpError, type McpContent } from "../src/mcp/types";
+import { declaresSkills, McpError, type McpContent } from "../src/mcp/types";
 import { FIXTURE_TOKEN, hasGo, startFixture, type Fixture } from "./fixture-server";
 
 const go = hasGo();
@@ -139,6 +139,16 @@ describe.skipIf(!go)("MCP client against the Go fixture server", () => {
     const [photo] = await c.readResource("photo://den.png");
     expect(photo).toMatchObject({ uri: "photo://den.png", mimeType: "image/png" });
     expect("blob" in photo! && photo.blob.length).toBeGreaterThan(20);
+  });
+
+  it("lists skills with manifests after the server declares the extension, and gets one by URI", async () => {
+    const c = client();
+    expect(declaresSkills(await c.connect())).toBe(true);
+    const skills = await c.listSkills();
+    expect(skills.map((s) => s.uri)).toEqual(["skill://burrow-care/SKILL.md", "skill://otters/visiting/SKILL.md"]);
+    expect(skills[0]).toMatchObject({ frontmatter: { name: "burrow-care" }, resources: [{ uri: "skill://burrow-care/SKILL.md" }, { uri: "skill://burrow-care/references/tunnels.md" }] });
+    expect(await c.getSkill("skill://otters/visiting/SKILL.md")).toEqual(skills[1]);
+    await expect(c.getSkill("skill://lost-badger/SKILL.md")).rejects.toMatchObject({ kind: "rpc", code: -32602 });
   });
 
   it("reports a missing resource as a JSON-RPC error", async () => {

@@ -25,6 +25,8 @@ export interface ReadOptions {
   offset?: number;
   limit?: number;
   page?: number;
+  /** the MCP server of a skill file that several servers serve */
+  server?: string;
   signal?: AbortSignal;
 }
 
@@ -68,20 +70,37 @@ export function textChunk(text: string, offset: number, limit: number): { text: 
   return { text: text.slice(offset, end), offset, totalChars: text.length, ...(end < text.length ? { nextOffset: end } : {}) };
 }
 
-const TEXT_TYPES = /^(?:text\/|application\/(?:json|xml|javascript|yaml|x-yaml|toml)|image\/svg\+xml)/;
+export const TEXT_TYPES = /^(?:text\/|application\/(?:json|xml|javascript|yaml|x-yaml|toml)|image\/svg\+xml)/;
 const CACHE_MS = 30_000;
 const CACHE_SIZE = 8;
 const IMAGE_CACHE_SIZE = 16;
 
 export interface NamespaceRegistryOptions {
   mcp: { readResource(uri: string, options?: { signal?: AbortSignal }): Promise<McpResourceContents[]> } | null;
+  /** loads skill files with their checks, and resolves to null for every other URI */
+  skills?: { read(uri: string, options: { server?: string; signal?: AbortSignal }): Promise<NamespaceContent | null> };
   prepareImage(image: ImageContent): Promise<ImageContent>;
+}
+
+/** Chunked reads of one resource come in quick succession, so recent reads are kept briefly. */
+function recentReads(): (key: string, load: () => Promise<NamespaceContent>) => Promise<NamespaceContent> {
+  const recent = new Map<string, { at: number; content: Promise<NamespaceContent> }>();
+  return (key, load) => {
+    const now = Date.now();
+    for (const [k, value] of recent) if (now - value.at > CACHE_MS) recent.delete(k);
+    const hit = recent.get(key);
+    if (hit) return hit.content;
+    const content = load();
+    recent.set(key, { at: now, content });
+    content.catch(() => recent.delete(key));
+    while (recent.size > CACHE_SIZE) recent.delete(recent.keys().next().value!);
+    return content;
+  };
 }
 
 export function createNamespaceRegistry(options: NamespaceRegistryOptions): NamespaceRegistry {
   const locals = new Map<string, LocalNamespace>();
-  // chunked reads of one resource come in quick succession: keep recent MCP reads briefly
-  const recent = new Map<string, { at: number; content: Promise<NamespaceContent> }>();
+  const recent = recentReads();
   const images = new Map<string, ImageContent>();
 
   function remember(uri: string, image: ImageContent) {
@@ -112,16 +131,9 @@ export function createNamespaceRegistry(options: NamespaceRegistryOptions): Name
     return { mimeType: first.mimeType, text: texts.length ? texts.join("\n\n") : undefined, image };
   }
 
-  function cachedMcp(uri: string, signal?: AbortSignal): Promise<NamespaceContent> {
-    const now = Date.now();
-    for (const [key, value] of recent) if (now - value.at > CACHE_MS) recent.delete(key);
-    const hit = recent.get(uri);
-    if (hit) return hit.content;
-    const content = readMcp(uri, signal);
-    recent.set(uri, { at: now, content });
-    content.catch(() => recent.delete(uri));
-    while (recent.size > CACHE_SIZE) recent.delete(recent.keys().next().value!);
-    return content;
+  function readRemote(uri: string, server: string | undefined, signal?: AbortSignal): Promise<NamespaceContent> {
+    const load = async () => (await options.skills?.read(uri, { server, signal })) ?? readMcp(uri, signal);
+    return recent(server ? `${server} ${uri}` : uri, load);
   }
 
   return {
@@ -145,7 +157,7 @@ export function createNamespaceRegistry(options: NamespaceRegistryOptions): Name
       if (local) content = await local.read(trimmed, { page, signal: opts.signal });
       else {
         if (page !== 1) throw new RangeError("Only PDF attachments have pages. Continue text with offset instead.");
-        content = await cachedMcp(trimmed, opts.signal);
+        content = await readRemote(trimmed, opts.server, opts.signal);
       }
       if (content.text === undefined) {
         if (offset !== 0) throw new RangeError("This resource has no text; use offset 0.");

@@ -13,6 +13,7 @@ import { createCatalog } from "./harness/catalog";
 import { createConnections, type Target } from "./harness/connections";
 import { conversationExport } from "./harness/export";
 import { createPersistence } from "./harness/persistence";
+import { createSkills } from "./harness/skills";
 import type { Ai, AiOptions, AiState, ChatError, ComposeOptions, Decision } from "./harness/types";
 import { createTranslator } from "./i18n";
 import { createMcpServers, failedServers, failuresKey } from "./mcp/servers";
@@ -90,11 +91,12 @@ export function createAi(options: AiOptions): Ai & { install(app: App): void } {
   const { setPreferences, saveNow, scheduleSave, loadHistory } = persistence;
   const connections = createConnections(state, options.backend, { t, init, setPreferences });
   const { connection, model } = connections;
-  const namespaces = createNamespaceRegistry({ mcp: hasServers ? servers : null, prepareImage: (image) => normaliseImage(fromBase64(image.data, image.mimeType), image.mimeType) });
+  const skills = createSkills(servers);
+  const namespaces = createNamespaceRegistry({ mcp: hasServers ? servers : null, skills, prepareImage: (image) => normaliseImage(fromBase64(image.data, image.mimeType), image.mimeType) });
   const attachments = createChatAttachments(state, attachmentStore, { t, namespaces, attach, saveNow });
   namespaces.register(attachments.namespace);
   for (const ns of options.namespaces ?? []) namespaces.register(ns);
-  const catalog = createCatalog(state, options, { servers, namespaces, locale, contextItems });
+  const catalog = createCatalog(state, options, { servers, namespaces, skills, locale, contextItems });
   const approvals = createApprovals(state, options, hasServers ? servers : null);
 
   let initPromise: Promise<void> | null = null;

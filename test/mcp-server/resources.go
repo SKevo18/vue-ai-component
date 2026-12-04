@@ -6,6 +6,7 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/SKevo18/vue-ai-component/go/mcpskills"
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 )
 
@@ -14,14 +15,23 @@ type staticDoc struct {
 	text string
 }
 
+var skills = []mcpskills.Skill{
+	{
+		Path:        "burrow-care",
+		Description: "How to inspect and repair badger burrows. Use when a burrow is damaged.",
+		Body:        "# Burrow care\n\n1. Read the burrow record with burrow://{id}.\n2. Check the tunnels for loose roots, see references/tunnels.md.\n3. Never fill a burrow that still has badgers in it.\n",
+		Files:       []mcpskills.File{{Path: "references/tunnels.md", MIMEType: "text/markdown", Text: "# Tunnels\n\nEvery den keeps two exits.\n"}},
+	},
+	{Path: "otters/visiting", Description: "Etiquette for otters visiting badger burrows.", Body: "# Visiting\n\nKnock twice on the root. Bring a pebble. Leave before dusk.\n"},
+}
+
+func listSkills(context.Context) ([]mcpskills.Skill, error) { return skills, nil }
+
 var staticDocs = []staticDoc{
 	{
-		mcp.Resource{URI: "skill://burrow-care/SKILL.md", Name: "burrow-care", Title: "Burrow care", Description: "How to inspect and repair badger burrows. Use when a burrow is damaged.", MIMEType: "text/markdown"},
-		"---\nname: burrow-care\ndescription: How to inspect and repair badger burrows. Use when a burrow is damaged.\n---\n\n# Burrow care\n\n1. Read the burrow record with burrow://{id}.\n2. Check the tunnels for loose roots.\n3. Never fill a burrow that still has badgers in it.\n",
-	},
-	{
-		mcp.Resource{URI: "skill://otters/visiting/SKILL.md", Name: "visiting", Description: "Etiquette for otters visiting badger burrows.", MIMEType: "text/markdown"},
-		"---\nname: visiting\ndescription: Etiquette for otters visiting badger burrows.\n---\n\n# Visiting\n\nKnock twice on the root. Bring a pebble. Leave before dusk.\n",
+		// a skill:// resource that skills/list doesn't name is an ordinary resource
+		mcp.Resource{URI: "skill://lost-badger/SKILL.md", Name: "lost-badger", Description: "Not a skill of this server.", MIMEType: "text/markdown"},
+		"---\nname: lost-badger\ndescription: Not a skill of this server.\n---\n\nFollow the lost badger.\n",
 	},
 	{
 		mcp.Resource{URI: "docs://registry-guide", Name: "registry-guide", Title: "Registry guide", MIMEType: "text/markdown"},
@@ -57,6 +67,21 @@ func addResources(s *mcp.Server, reg *registry) {
 		s.AddResource(&r, func(_ context.Context, req *mcp.ReadResourceRequest) (*mcp.ReadResourceResult, error) {
 			return &mcp.ReadResourceResult{Contents: []*mcp.ResourceContents{{URI: req.Params.URI, MIMEType: r.MIMEType, Text: txt}}}, nil
 		})
+	}
+
+	readSkill := func(ctx context.Context, req *mcp.ReadResourceRequest) (*mcp.ReadResourceResult, error) {
+		c, err := mcpskills.Read(ctx, listSkills, req.Params.URI)
+		if err != nil {
+			return nil, err
+		}
+		return &mcp.ReadResourceResult{Contents: []*mcp.ResourceContents{c}}, nil
+	}
+	for _, sk := range skills {
+		name := sk.Path[strings.LastIndex(sk.Path, "/")+1:]
+		s.AddResource(&mcp.Resource{URI: mcpskills.URI(sk.Path), Name: name, Description: sk.Description, MIMEType: "text/markdown"}, readSkill)
+		for _, f := range sk.Files {
+			s.AddResource(&mcp.Resource{URI: "skill://" + sk.Path + "/" + f.Path, Name: f.Path, MIMEType: f.MIMEType}, readSkill)
+		}
 	}
 
 	s.AddResourceTemplate(&mcp.ResourceTemplate{

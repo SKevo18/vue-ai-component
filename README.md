@@ -21,6 +21,20 @@ createApp({ render: () => h(AiSidebar) }).use(ai).mount("#app");
 
 Tools that run in the tab go in `tools` next to the MCP servers, with the same approval tiers (`approval: "auto" | "ask" | "confirm"`). Their `run(args, ctx)` gets the chat's attachments with their bytes from `ctx.files()`. A failing or silent MCP server never blocks a run: its tools are left out and a notice names the server by its `name` (default its id), with the raw error in a tooltip. The notice can be closed (`ai.dismissError("tools")`).
 
+## Skills
+
+Servers that declare the MCP Skills extension (`io.modelcontextprotocol/skills`, [SEP-2640](https://modelcontextprotocol.io/extensions/skills/overview)) get their skills listed in the system prompt, each with the id of its server. `read` loads a skill through the server that listed it and checks every file against the skill's manifest (size, SHA-256 digest and frontmatter) before the model sees it. A skill that changed since the listing is fetched again with `skills/get`, and files outside the manifest are never read. `skill://` resources of servers without the extension stay ordinary resources.
+
+Go servers on the official SDK serve skills with `github.com/SKevo18/vue-ai-component/go/mcpskills`:
+
+```go
+caps := &mcp.ServerCapabilities{}
+mcpskills.Declare(caps)
+srv := mcp.NewServer(impl, &mcp.ServerOptions{Capabilities: caps})
+mcpskills.Register(srv, listSkills) // func(ctx) ([]mcpskills.Skill, error), the user's skills with their content
+// and in the resources/read handler of skill:// URIs: mcpskills.Read(ctx, listSkills, uri)
+```
+
 ## Running code
 
 `@skevo18/vue-ai-component/code` adds `run_code`: Python (Pyodide) and JavaScript in workers of the tab, one workspace per conversation, attachments mounted as `attachments/<name>`, matplotlib figures and shown images returned as images. Apps that do not import it bundle none of it.

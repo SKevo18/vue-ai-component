@@ -16,11 +16,12 @@ export function formatRead(r: ReadResult): string {
   return parts.join("\n\n");
 }
 
-export function readTool(registry: NamespaceRegistry): HarnessTool {
+/** isSkill tells skills apart, whose reads stay in the context */
+export function readTool(registry: NamespaceRegistry, isSkill: (uri: string) => boolean): HarnessTool {
   return {
     name: READ_TOOL,
     title: "Read",
-    description: `Read a resource by URI: chat attachments (attachment://), skills (skill://.../SKILL.md) and every namespace listed in the system prompt. Text comes in chunks of at most ${READ_LIMIT} characters: when the result says so, continue with offset. Images and PDF pages come back as visual input; use page for later PDF pages.`,
+    description: `Read a resource by URI. That covers chat attachments (attachment://), the skills listed in the system prompt and every namespace listed there. Text comes in chunks of at most ${READ_LIMIT} characters. When the result says so, continue with offset. Images and PDF pages come back as visual input, and page reads later PDF pages.`,
     parameters: {
       type: "object",
       properties: {
@@ -28,15 +29,16 @@ export function readTool(registry: NamespaceRegistry): HarnessTool {
         offset: { type: "integer", minimum: 0, description: "Character offset to start from (the next offset of the previous chunk)." },
         limit: { type: "integer", minimum: 1, maximum: READ_LIMIT, description: `Maximum characters to return (default ${READ_LIMIT}).` },
         page: { type: "integer", minimum: 1, description: "PDF page (default 1)." },
+        server: { type: "string", description: "The server named next to the skill, only for a skill file that several servers serve." },
       },
       required: ["uri"],
       additionalProperties: false,
     },
     approval: "auto",
     readOnly: true,
-    keep: (args) => typeof args.uri === "string" && args.uri.startsWith("skill://"),
+    keep: (args) => typeof args.uri === "string" && isSkill(args.uri.trim()),
     async run(args, ctx) {
-      const r = await registry.read(String(args.uri), { offset: args.offset as number | undefined, limit: args.limit as number | undefined, page: args.page as number | undefined, signal: ctx.signal });
+      const r = await registry.read(String(args.uri), { offset: args.offset as number | undefined, limit: args.limit as number | undefined, page: args.page as number | undefined, server: args.server as string | undefined, signal: ctx.signal });
       return { text: formatRead(r), images: r.image ? [r.image] : undefined };
     },
   };

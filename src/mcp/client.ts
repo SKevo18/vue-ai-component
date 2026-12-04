@@ -1,5 +1,5 @@
 import { SseParser } from "../core/sse";
-import { MCP_PROTOCOL_VERSION, McpError, type McpResource, type McpResourceContents, type McpResourceTemplate, type McpServerInfo, type McpTool, type McpToolResult } from "./types";
+import { MCP_PROTOCOL_VERSION, McpError, type McpResource, type McpResourceContents, type McpResourceTemplate, type McpServerInfo, type McpSkill, type McpTool, type McpToolResult } from "./types";
 
 export interface McpClientOptions {
   url: string;
@@ -38,6 +38,9 @@ export interface McpClient {
   listResources(options?: McpListOptions): Promise<McpResource[]>;
   listResourceTemplates(options?: McpListOptions): Promise<McpResourceTemplate[]>;
   readResource(uri: string, options?: McpRequestOptions): Promise<McpResourceContents[]>;
+  /** only for servers that declare the Skills extension (declaresSkills) */
+  listSkills(options?: McpListOptions): Promise<McpSkill[]>;
+  getSkill(uri: string, options?: McpRequestOptions): Promise<McpSkill>;
   request<T>(method: string, params?: Record<string, unknown>, options?: McpRequestOptions): Promise<T>;
   reset(): void;
 }
@@ -247,6 +250,12 @@ export function createMcpClient(options: McpClientOptions): McpClient {
     listTools: (opts = {}) => list<McpTool>("tools/list", "tools", opts),
     listResources: (opts = {}) => list<McpResource>("resources/list", "resources", opts),
     listResourceTemplates: (opts = {}) => list<McpResourceTemplate>("resources/templates/list", "resourceTemplates", opts),
+    listSkills: (opts = {}) => list<McpSkill>("skills/list", "skills", opts),
+    async getSkill(uri, opts = {}) {
+      const result = await request<{ skill?: McpSkill }>("skills/get", { uri }, opts);
+      if (!result?.skill || typeof result.skill.uri !== "string") throw new McpError("protocol", `The MCP server sent no skill for ${uri}.`);
+      return result.skill;
+    },
     async callTool(name, args, opts = {}) {
       const token = `call-${nextId}-${Math.random().toString(36).slice(2, 10)}`;
       const onMessage = (m: RpcResponse) => {

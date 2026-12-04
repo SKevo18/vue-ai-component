@@ -12,8 +12,8 @@ export type { ServerBackendOptions, ServerProvider, ServerProviderId, ServerProv
 export { createMcpClient } from "./mcp/client";
 export type { McpCallOptions, McpClient, McpClientOptions, McpListOptions, McpProgress, McpRequestOptions } from "./mcp/client";
 export type { McpServerConfig, McpServerFailure, McpServerState } from "./mcp/servers";
-export { MCP_PROTOCOL_VERSION, McpError } from "./mcp/types";
-export type { McpContent, McpErrorKind, McpResource, McpResourceContents, McpResourceTemplate, McpServerInfo, McpTool, McpToolAnnotations, McpToolResult } from "./mcp/types";
+export { declaresSkills, MCP_PROTOCOL_VERSION, McpError, SKILLS_EXTENSION } from "./mcp/types";
+export type { McpContent, McpErrorKind, McpResource, McpResourceContents, McpResourceTemplate, McpServerInfo, McpSkill, McpSkillFile, McpTool, McpToolAnnotations, McpToolResult } from "./mcp/types";
 
 export { createBrowserToolHost } from "./browser/tool-host";
 export type { BrowserCall, BrowserCallResult, BrowserHandler, BrowserToolHost, BrowserToolHostOptions } from "./browser/tool-host";

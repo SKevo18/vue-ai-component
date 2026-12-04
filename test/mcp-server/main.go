@@ -13,6 +13,7 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/SKevo18/vue-ai-component/go/mcpskills"
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 )
 
@@ -56,10 +57,14 @@ func main() {
 }
 
 func newServer(reg *registry, tab, otter string) *mcp.Server {
+	caps := &mcp.ServerCapabilities{Logging: &mcp.LoggingCapabilities{}}
+	mcpskills.Declare(caps)
 	s := mcp.NewServer(&mcp.Implementation{Name: "burrow-registry", Version: "1.0.0"}, &mcp.ServerOptions{
 		Instructions: instructions,
 		PageSize:     4,
+		Capabilities: caps,
 	})
+	mcpskills.Register(s, listSkills)
 	addTools(s, reg, tab, otter)
 	addResources(s, reg)
 	return s

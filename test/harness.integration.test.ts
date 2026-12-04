@@ -48,6 +48,11 @@ function script(input: ResponsesInputItem[], body: Record<string, unknown>): Fak
     return { text: fresh.at(-1)! };
   }
   if (user.startsWith("prompt")) return { text: String(body.instructions) };
+  if (user.startsWith("skill")) {
+    const reads = ["skill://burrow-care/SKILL.md", "skill://burrow-care/references/tunnels.md", "skill://burrow-care/references/roots.md", "skill://lost-badger/SKILL.md"];
+    const uri = reads[fresh.length];
+    return uri ? { calls: [{ name: "read", args: { uri } }] } : { text: "read the skill" };
+  }
   if (user.startsWith("cut")) return { text: "half an otter", truncated: true };
   return { text: `echo ${user} (${outputs} tool results so far)` };
 }
@@ -130,6 +135,18 @@ describe.skipIf(!go)("harness run against the fixture server", () => {
     expect(reads[0]!.content).toContain("Continue with offset=40000");
   });
 
+  it("loads skills through their server and reads only files of their manifest", async () => {
+    await ai.newChat();
+    await ai.send("skill check");
+    const [skill, file, unlisted, ordinary] = ai.state.entries.filter((e) => e.role === "tool");
+    expect(skill).toMatchObject({ status: "done", content: expect.stringContaining("skill://burrow-care/SKILL.md (skill burrow-care from server burrows)") });
+    expect(skill).toMatchObject({ content: expect.stringContaining("Never fill a burrow that still has badgers in it.") });
+    expect(file).toMatchObject({ status: "done", content: expect.stringContaining("Every den keeps two exits.") });
+    expect(unlisted).toMatchObject({ isError: true, content: expect.stringContaining("not in the skill's manifest") });
+    expect(ordinary).toMatchObject({ status: "done", content: expect.stringContaining("Follow the lost badger.") });
+    expect(ordinary).not.toMatchObject({ content: expect.stringContaining("from server") });
+  });
+
   it("sends the browser tab header to the MCP server", async () => {
     await ai.newChat();
     await ai.send("who am i");
@@ -143,8 +160,9 @@ describe.skipIf(!go)("harness run against the fixture server", () => {
     expect(prompt).toContain("You manage the badger burrow registry of Otterfield.");
     expect(prompt).toContain("burrow://{id}: A burrow record as markdown");
     expect(prompt).toContain("attachment://{id}");
-    expect(prompt).toContain("burrow-care: How to inspect and repair badger burrows. Use when a burrow is damaged. (skill://burrow-care/SKILL.md)");
-    expect(prompt).toContain("visiting: Etiquette for otters visiting badger burrows. (skill://otters/visiting/SKILL.md)");
+    expect(prompt).toContain("burrow-care: How to inspect and repair badger burrows. Use when a burrow is damaged. (skill://burrow-care/SKILL.md, from server burrows)");
+    expect(prompt).toContain("visiting: Etiquette for otters visiting badger burrows. (skill://otters/visiting/SKILL.md, from server burrows)");
+    expect(prompt).not.toContain("lost-badger");
     const tools = (bodies.at(-1)!.tools as { name: string }[]).map((t) => t.name);
     expect(tools).toEqual(expect.arrayContaining(["read", "update_plan", "rename_burrow", "send_postcard"]));
   });

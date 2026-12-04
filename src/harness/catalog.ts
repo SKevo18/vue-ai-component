@@ -9,7 +9,8 @@ import type { Locale } from "../i18n";
 import type { McpClient } from "../mcp/client";
 import type { McpServers } from "../mcp/servers";
 import { mcpHarnessTool } from "../mcp/tools";
-import type { McpResource, McpResourceTemplate, McpTool } from "../mcp/types";
+import type { McpResourceTemplate, McpTool } from "../mcp/types";
+import type { Skills } from "./skills";
 import type { AiOptions, AiState, PickerItem } from "./types";
 
 export interface Catalog {
@@ -22,15 +23,17 @@ export interface Catalog {
 interface Dependencies {
   servers: McpServers;
   namespaces: NamespaceRegistry;
+  skills: Skills;
   locale(): Locale;
   contextItems: ComputedRef<ResourceRef[]>;
 }
 
-const SKILL = /^skill:\/\//i;
 const LIST_TIMEOUT_MS = 15000;
 
-export function createCatalog(state: AiState, options: AiOptions, { servers, namespaces, locale, contextItems }: Dependencies): Catalog {
+export function createCatalog(state: AiState, options: AiOptions, { servers, namespaces, skills, locale, contextItems }: Dependencies): Catalog {
   let toolsPromise: Promise<HarnessTool[]> | null = null;
+  // a new chat lists the skills again, so it sees skills edited meanwhile
+  let skillsListed = false;
   const entries = Object.entries(servers.clients);
 
   async function serverTools(id: string, client: McpClient, refresh: boolean): Promise<McpTool[]> {
@@ -64,12 +67,11 @@ export function createCatalog(state: AiState, options: AiOptions, { servers, nam
     return lists.flat();
   }
 
-  async function skills(): Promise<PromptSkill[]> {
-    const resources = await fromServers<McpResource>((client) => client.listResources());
-    const fromServer = resources
-      .filter((r) => /^skill:\/\/.+\/SKILL\.md$/i.test(r.uri))
-      .map((r) => ({ name: r.name || r.uri.replace(/^skill:\/\/|\/SKILL\.md$/gi, ""), description: r.description, uri: r.uri }));
-    return [...fromServer, ...(options.skills ?? [])];
+  async function promptSkills(): Promise<PromptSkill[]> {
+    const served = await skills.list(!skillsListed);
+    skillsListed = true;
+    const fromServers = served.map(({ server, skill }) => ({ name: skill.frontmatter.name, description: skill.frontmatter.description, uri: skill.uri, server }));
+    return [...fromServers, ...(options.skills ?? [])];
   }
 
   function serverInstructions(): string | undefined {
@@ -81,7 +83,8 @@ export function createCatalog(state: AiState, options: AiOptions, { servers, nam
   return {
     tools(refresh = false) {
       if (!toolsPromise || refresh || Object.values(state.mcp).some((s) => s.error)) {
-        const builtins = [readTool(namespaces), planTool];
+        if (refresh) skillsListed = false;
+        const builtins = [readTool(namespaces, skills.isSkill), planTool];
         const local = (options.tools ?? []).filter((tool) => !builtins.some((b) => b.name === tool.name));
         const taken = new Set([...builtins, ...local].map((tool) => tool.name));
         toolsPromise = mcpTools(refresh).then((list) => {
@@ -94,6 +97,7 @@ export function createCatalog(state: AiState, options: AiOptions, { servers, nam
     },
     forgetTools() {
       toolsPromise = null;
+      skillsListed = false;
     },
     async systemPrompt() {
       const templates = await fromServers<McpResourceTemplate>((client) => client.listResourceTemplates());
@@ -106,7 +110,7 @@ export function createCatalog(state: AiState, options: AiOptions, { servers, nam
           ...templates.map((tpl) => ({ template: tpl.uriTemplate, description: tpl.description ?? tpl.title })),
           ...namespaces.local().map((ns) => ({ template: ns.template, description: ns.description })),
         ],
-        skills: await skills(),
+        skills: await promptSkills(),
         locale: locale(),
       });
     },
@@ -114,7 +118,7 @@ export function createCatalog(state: AiState, options: AiOptions, { servers, nam
       const q = query.trim().toLowerCase();
       const match = (r: { uri: string; label: string }) => !q || r.label.toLowerCase().includes(q) || r.uri.toLowerCase().includes(q);
       const out: PickerItem[] = contextItems.value.filter(match).map((r) => ({ ...r, group: "context" }));
-      const [resources, found] = await Promise.all([
+      const [resources, served, found] = await Promise.all([
         Promise.allSettled(
           entries.map(async ([id, client]) => {
             const info = await client.connect();
@@ -126,11 +130,15 @@ export function createCatalog(state: AiState, options: AiOptions, { servers, nam
           if (failed && settled.every((s) => s.status === "rejected")) throw failed.reason;
           return settled.flatMap((s) => (s.status === "fulfilled" ? s.value : []));
         }),
+        skills.list(),
         q && options.searchResources ? options.searchResources(q, signal) : [],
       ]);
+      for (const { skill } of served) {
+        const item: PickerItem = { uri: skill.uri, label: skill.frontmatter.name, description: skill.frontmatter.description, group: "skills", icon: "sparkles" };
+        if (match(item) && !out.some((o) => o.uri === item.uri)) out.push(item);
+      }
       for (const r of resources) {
-        const skill = SKILL.test(r.uri);
-        const item: PickerItem = { uri: r.uri, label: r.title ?? r.name, description: r.description, group: skill ? "skills" : "resources", icon: skill ? "sparkles" : undefined };
+        const item: PickerItem = { uri: r.uri, label: r.title ?? r.name, description: r.description, group: "resources" };
         if (match(item) && !out.some((o) => o.uri === item.uri)) out.push(item);
       }
       for (const r of found) if (!out.some((o) => o.uri === r.uri)) out.push({ ...r, group: "results" });
