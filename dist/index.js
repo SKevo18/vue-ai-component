@@ -2057,53 +2057,30 @@ function createPersistence(state, conversations, preferences, snapshot) {
 	};
 }
 // src/core/frontmatter.ts
-var BLOCK = Symbol("block");
-/** the frontmatter of a markdown text, null when the text has none or it is not a list of keys */
-function parseFrontmatter(text) {
-	const m = /^---\r?\n([\s\S]*?)\r?\n?(?:---|\.\.\.)(?:\r?\n|$)/.exec(text);
+/** the YAML frontmatter mapping of a markdown text, null when the text has none or it is not a valid mapping */
+async function parseFrontmatter(text) {
+	const m = /^---\r?\n([\s\S]*?)\r?\n?(?:---|\.\.\.)[ \t]*(?:\r?\n|$)/.exec(text);
 	if (!m) return null;
-	const fields = /* @__PURE__ */ new Map();
-	let last = null;
-	for (const line of (m[1] ?? "").split(/\r?\n/)) {
-		if (!line.trim() || line.trimStart().startsWith("#")) continue;
-		if (/^\s|^- /.test(line)) {
-			if (last === null) return null;
-			fields.set(last, BLOCK);
-			continue;
-		}
-		const kv = /^("[^"]*"|'[^']*'|[^\s:#][^:]*?)\s*:(?:\s+(.*))?$/.exec(line);
-		if (!kv) return null;
-		const [, key = "", value = ""] = kv;
-		last = key.replace(/^(["'])(.*)\1$/, "$2");
-		fields.set(last, scalar(value));
-	}
-	return fields;
-}
-function scalar(raw) {
-	const v = raw.trim();
-	if (v === "" || v === "~" || v === "null") return null;
-	if (/^["[{]/.test(v)) try {
-		return JSON.parse(v);
+	const { parse } = await import("yaml");
+	let data;
+	try {
+		data = parse(m[1] ?? "", {
+			schema: "core",
+			uniqueKeys: true
+		});
 	} catch {
-		return BLOCK;
+		return null;
 	}
-	if (v.startsWith("'")) return v.length > 1 && v.endsWith("'") ? v.slice(1, -1).replaceAll("''", "'") : BLOCK;
-	if (v === "true" || v === "false") return v === "true";
-	if (/^[-+]?(?:\d+\.?\d*|\.\d+)(?:e[-+]?\d+)?$/i.test(v)) return Number(v);
-	return v.replace(/\s+#.*$/, "");
+	return typeof data === "object" && data !== null && !Array.isArray(data) ? data : null;
 }
-/** whether the parsed frontmatter has exactly the fields of expected, with equal values */
-function sameFrontmatter(fields, expected) {
-	const keys = Object.keys(expected);
-	return fields.size === keys.length && keys.every((k) => fields.has(k) && (fields.get(k) === BLOCK || equal(fields.get(k), expected[k])));
-}
-function equal(a, b) {
+/** whether the parsed frontmatter and expected have the same keys with deeply equal values */
+function sameFrontmatter(a, b) {
 	if (a === b) return true;
 	if (typeof a !== "object" || typeof b !== "object" || a === null || b === null || Array.isArray(a) !== Array.isArray(b)) return false;
 	const x = a;
 	const y = b;
 	const keys = Object.keys(x);
-	return keys.length === Object.keys(y).length && keys.every((k) => Object.hasOwn(y, k) && equal(x[k], y[k]));
+	return keys.length === Object.keys(y).length && keys.every((k) => Object.hasOwn(y, k) && sameFrontmatter(x[k], y[k]));
 }
 // src/mcp/types.ts
 var MCP_PROTOCOL_VERSION = "2025-11-25";
@@ -2170,7 +2147,7 @@ async function mismatch(skill, uri, c) {
 		if (bytes.length !== file?.size || await digest(bytes) !== file.digest.toLowerCase()) return "its size or digest differs from the manifest";
 	}
 	if (uri !== skill.uri) return null;
-	const fields = "text" in c ? parseFrontmatter(c.text) : null;
+	const fields = "text" in c ? await parseFrontmatter(c.text) : null;
 	return fields && sameFrontmatter(fields, skill.frontmatter) ? null : "its frontmatter differs from the listing";
 }
 async function fetchFile(servers, match, uri, signal) {
