@@ -82,7 +82,7 @@ async function mismatch(skill: McpSkill, uri: string, c: McpResourceContents): P
     if (bytes.length !== file?.size || (await digest(bytes)) !== file.digest.toLowerCase()) return "its size or digest differs from the manifest";
   }
   if (uri !== skill.uri) return null;
-  const fields = "text" in c ? parseFrontmatter(c.text) : null;
+  const fields = "text" in c ? await parseFrontmatter(c.text) : null;
   return fields && sameFrontmatter(fields, skill.frontmatter) ? null : "its frontmatter differs from the listing";
 }
 
