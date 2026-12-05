@@ -25,14 +25,14 @@ Tools that run in the tab go in `tools` next to the MCP servers, with the same a
 
 The client declares the MCP Skills extension (`io.modelcontextprotocol/skills`, [SEP-2640](https://modelcontextprotocol.io/extensions/skills/overview)) when it connects, so a server knows the harness lists skills itself. Servers that declare it too get their skills listed in the system prompt, each with the id of its server. `read` loads a skill through the server that listed it and checks every file against the skill's manifest (size, SHA-256 digest and frontmatter) before the model sees it. A skill that changed since the listing is fetched again with `skills/get`, and files outside the manifest are never read. `skill://` resources of servers without the extension stay ordinary resources.
 
-Go servers on the official SDK serve skills with `github.com/SKevo18/vue-ai-component/go/mcpskills`:
+Go servers on the official SDK serve skills with `github.com/SKevo18/vue-ai-component/go/mcpskills`. `Register` answers `skills/list`, `skills/get` and `resources/read` of skill files. A client without the extension finds the skill URIs with their descriptions after the server's instructions.
 
 ```go
 caps := &mcp.ServerCapabilities{}
 mcpskills.Declare(caps)
 srv := mcp.NewServer(impl, &mcp.ServerOptions{Capabilities: caps})
+// the server's own middleware, tools and resources come first, so Register's middleware runs before theirs
 mcpskills.Register(srv, listSkills) // func(ctx) ([]mcpskills.Skill, error), the user's skills with their content
-// and in the resources/read handler of skill:// URIs: mcpskills.Read(ctx, listSkills, uri)
 ```
 
 ## Running code

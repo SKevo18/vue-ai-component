@@ -25,24 +25,18 @@ var burrows = []mcpskills.Skill{
 	{Path: "otters/visiting", Description: "Knock twice on the root.", Body: "Bring a pebble.\n"},
 }
 
-func connect(t *testing.T, list mcpskills.Lister) *mcp.ClientSession {
+// connect connects a client with caps to a server that serves list after instructions.
+func connect(t *testing.T, list mcpskills.Lister, instructions string, caps *mcp.ClientCapabilities) *mcp.ClientSession {
 	t.Helper()
-	caps := &mcp.ServerCapabilities{}
-	mcpskills.Declare(caps)
-	srv := mcp.NewServer(&mcp.Implementation{Name: "otterfield", Version: "1"}, &mcp.ServerOptions{Capabilities: caps})
+	srvCaps := &mcp.ServerCapabilities{}
+	mcpskills.Declare(srvCaps)
+	srv := mcp.NewServer(&mcp.Implementation{Name: "otterfield", Version: "1"}, &mcp.ServerOptions{Capabilities: srvCaps, Instructions: instructions})
 	mcpskills.Register(srv, list)
-	srv.AddResourceTemplate(&mcp.ResourceTemplate{URITemplate: "skill://{+path}", Name: "skill"}, func(ctx context.Context, req *mcp.ReadResourceRequest) (*mcp.ReadResourceResult, error) {
-		c, err := mcpskills.Read(ctx, list, req.Params.URI)
-		if err != nil {
-			return nil, err
-		}
-		return &mcp.ReadResourceResult{Contents: []*mcp.ResourceContents{c}}, nil
-	})
 	st, ct := mcp.NewInMemoryTransports()
 	if _, err := srv.Connect(t.Context(), st, nil); err != nil {
 		t.Fatal(err)
 	}
-	client := mcp.NewClient(&mcp.Implementation{Name: "badger", Version: "1"}, nil)
+	client := mcp.NewClient(&mcp.Implementation{Name: "badger", Version: "1"}, &mcp.ClientOptions{Capabilities: caps})
 	if err := mcp.AddSendingCustomMethod[*mcpskills.ListParams, *mcpskills.ListResult](client, "skills/list"); err != nil {
 		t.Fatal(err)
 	}
@@ -57,6 +51,9 @@ func connect(t *testing.T, list mcpskills.Lister) *mcp.ClientSession {
 	return cs
 }
 
+// lister is a client that declares the extension.
+var lister = &mcp.ClientCapabilities{Extensions: map[string]any{mcpskills.Extension: map[string]any{}}}
+
 func static(skills []mcpskills.Skill) mcpskills.Lister {
 	return func(context.Context) ([]mcpskills.Skill, error) { return skills, nil }
 }
@@ -69,7 +66,7 @@ func invalidParams(t *testing.T, err error) {
 }
 
 func TestManifestMatchesServedFiles(t *testing.T) {
-	cs := connect(t, static(burrows))
+	cs := connect(t, static(burrows), "", lister)
 	if _, ok := cs.InitializeResult().Capabilities.Extensions[mcpskills.Extension]; !ok {
 		t.Fatalf("capabilities lack %s", mcpskills.Extension)
 	}
@@ -104,7 +101,7 @@ func TestManifestMatchesServedFiles(t *testing.T) {
 }
 
 func TestFrontmatterDescriptionRoundTrips(t *testing.T) {
-	cs := connect(t, static(burrows))
+	cs := connect(t, static(burrows), "", lister)
 	read, err := cs.ReadResource(t.Context(), &mcp.ReadResourceParams{URI: "skill://burrow-care/SKILL.md"})
 	if err != nil {
 		t.Fatal(err)
@@ -118,7 +115,7 @@ func TestFrontmatterDescriptionRoundTrips(t *testing.T) {
 }
 
 func TestUnknownSkillsAreInvalidParams(t *testing.T) {
-	cs := connect(t, static(burrows))
+	cs := connect(t, static(burrows), "", lister)
 	for _, uri := range []string{"skill://burrow-care/references/tunnels.md", "skill://badgers/SKILL.md", "skill://otters/SKILL.md"} {
 		_, err := mcp.CallCustomMethod[*mcpskills.GetParams, *mcpskills.GetResult](t.Context(), cs, "skills/get", &mcpskills.GetParams{URI: uri})
 		invalidParams(t, err)
@@ -127,13 +124,33 @@ func TestUnknownSkillsAreInvalidParams(t *testing.T) {
 	if err != nil || res.Skill.Frontmatter.Name != "visiting" {
 		t.Errorf("skills/get visiting = %+v, %v", res, err)
 	}
-	_, err = mcpskills.Read(t.Context(), static(burrows), "skill://burrow-care/references/roots.md")
+	_, err = cs.ReadResource(t.Context(), &mcp.ReadResourceParams{URI: "skill://burrow-care/references/roots.md"})
 	invalidParams(t, err)
 }
 
 func TestInvalidSkillPathFailsTheListing(t *testing.T) {
-	cs := connect(t, static([]mcpskills.Skill{{Path: "Burrow--Care", Description: "x", Body: "x"}}))
+	cs := connect(t, static([]mcpskills.Skill{{Path: "Burrow--Care", Description: "x", Body: "x"}}), "", lister)
 	if _, err := mcp.CallCustomMethod[*mcpskills.ListParams, *mcpskills.ListResult](t.Context(), cs, "skills/list", &mcpskills.ListParams{}); err == nil {
 		t.Error("skills/list served a skill whose name breaks the naming rules")
+	}
+}
+
+func TestInstructionsPointClientsWithoutTheExtensionToSkills(t *testing.T) {
+	const own = "Dig with care."
+	want := own + "\n\nSkills of this server, each a resource with a description of when to use it. When a request matches one, read the whole skill and follow it:" +
+		"\n- skill://burrow-care/SKILL.md: Mend \"loose\" roots before <dusk> & after rain." +
+		"\n- skill://otters/visiting/SKILL.md: Knock twice on the root."
+	if got := connect(t, static(burrows), own, nil).InitializeResult().Instructions; got != want {
+		t.Errorf("instructions without the extension = %q, want %q", got, want)
+	}
+	if got := connect(t, static(burrows), own, lister).InitializeResult().Instructions; got != own {
+		t.Errorf("instructions with the extension = %q, want %q", got, own)
+	}
+	if got := connect(t, static(nil), own, nil).InitializeResult().Instructions; got != own {
+		t.Errorf("instructions without skills = %q, want %q", got, own)
+	}
+	failing := func(context.Context) ([]mcpskills.Skill, error) { return nil, errors.New("den flooded") }
+	if got := connect(t, failing, own, nil).InitializeResult().Instructions; got != own {
+		t.Errorf("instructions with a failing list = %q, want %q", got, own)
 	}
 }

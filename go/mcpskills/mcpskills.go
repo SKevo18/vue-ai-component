@@ -1,11 +1,12 @@
 // Package mcpskills serves Agent Skills over MCP with the io.modelcontextprotocol/skills extension (SEP-2640):
-// skills/list and skills/get with a complete file manifest per skill, and the skill files for resources/read.
+// skills/list and skills/get with a complete file manifest per skill, the skill files for resources/read, and the
+// skill URIs in the instructions for clients without the extension.
 //
 //	caps := &mcp.ServerCapabilities{}
 //	mcpskills.Declare(caps)
 //	srv := mcp.NewServer(impl, &mcp.ServerOptions{Capabilities: caps})
+//	// the server's own middleware, tools and resources
 //	mcpskills.Register(srv, list)
-//	// and in the resources/read handler of skill:// URIs: mcpskills.Read(ctx, list, uri)
 package mcpskills
 
 import (
@@ -104,8 +105,11 @@ func Declare(caps *mcp.ServerCapabilities) {
 	caps.AddExtension(Extension, nil)
 }
 
-// Register serves skills/list and skills/get on srv. The server also declares the extension (Declare) and answers
-// resources/read of skill files with Read.
+// Register serves skills/list and skills/get on srv and answers resources/read of skill files. A client that doesn't
+// declare the extension gets the skill URIs with their descriptions after the instructions of its initialize and
+// server/discover results (SEP-2640, pointer from server instructions). The server also declares the extension
+// (Declare). Register adds a receiving middleware, so call it after the server's own middleware. One that answers
+// resources/read or sets the instructions would otherwise run first.
 func Register(srv *mcp.Server, list Lister) {
 	// the methods aren't standard ones, so registering them can't fail
 	if err := mcp.AddReceivingCustomMethod(srv, "skills/list", func(ctx context.Context, _ *mcp.ServerSession, _ *ListParams) (*ListResult, error) {
@@ -134,15 +138,53 @@ func Register(srv *mcp.Server, list Lister) {
 	}); err != nil {
 		panic(err)
 	}
+	srv.AddReceivingMiddleware(func(next mcp.MethodHandler) mcp.MethodHandler {
+		return func(ctx context.Context, method string, req mcp.Request) (mcp.Result, error) {
+			if q, ok := req.(*mcp.ReadResourceRequest); ok && q.Params != nil && strings.HasPrefix(q.Params.URI, "skill://") {
+				b, err := find(ctx, list, q.Params.URI, func(b *built) bool { return b.files[q.Params.URI] != nil })
+				if err != nil {
+					return nil, err
+				}
+				return &mcp.ReadResourceResult{Contents: []*mcp.ResourceContents{b.files[q.Params.URI]}}, nil
+			}
+			res, err := next(ctx, method, req)
+			switch r := res.(type) {
+			case *mcp.InitializeResult:
+				if q, ok := req.(*mcp.ServerRequest[*mcp.InitializeParams]); ok {
+					r.Instructions = pointTo(ctx, list, r.Instructions, q.Params.Capabilities)
+				}
+			case *mcp.DiscoverResult:
+				if q, ok := req.(*mcp.ServerRequest[*mcp.DiscoverParams]); ok {
+					r.Instructions = pointTo(ctx, list, r.Instructions, q.ClientCapabilities())
+				}
+			}
+			return res, err
+		}
+	})
 }
 
-// Read returns the skill file at uri.
-func Read(ctx context.Context, list Lister, uri string) (*mcp.ResourceContents, error) {
-	b, err := find(ctx, list, uri, func(b *built) bool { return b.files[uri] != nil })
-	if err != nil {
-		return nil, err
+// pointTo adds the skill URIs to the instructions for a client that doesn't list skills itself. A client with the
+// extension, a user without skills or a failing list leave the instructions as they are, and skills/list reports the
+// error.
+func pointTo(ctx context.Context, list Lister, instructions string, caps *mcp.ClientCapabilities) string {
+	if caps != nil {
+		if _, ok := caps.Extensions[Extension]; ok {
+			return instructions
+		}
 	}
-	return b.files[uri], nil
+	skills, err := list(ctx)
+	if err != nil || len(skills) == 0 {
+		return instructions
+	}
+	var b strings.Builder
+	if instructions != "" {
+		b.WriteString(instructions + "\n\n")
+	}
+	b.WriteString("Skills of this server, each a resource with a description of when to use it. When a request matches one, read the whole skill and follow it:")
+	for _, sk := range skills {
+		b.WriteString("\n- " + URI(sk.Path) + ": " + strings.Join(strings.Fields(sk.Description), " "))
+	}
+	return b.String()
 }
 
 // URI is the address of the SKILL.md of the skill at path.
