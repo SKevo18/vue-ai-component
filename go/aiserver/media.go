@@ -237,14 +237,34 @@ func geminiImageBody(in imageRequest) map[string]any {
 	return map[string]any{"contents": geminiContents(in.Prompt), "generationConfig": config}
 }
 
-// geminiSpeechBody puts the instructions in front of the text as a style line, since Gemini has no field for them.
+var geminiVersion = regexp.MustCompile(`gemini-(\d+)\.(\d+)`)
+
+// geminiStyleBeside reports whether a Gemini TTS model reads the text verbatim and takes the style as speech_metadata
+// beside it (3.8 and later).
+func geminiStyleBeside(model string) bool {
+	m := geminiVersion.FindStringSubmatch(model)
+	if m == nil {
+		return false
+	}
+	major, _ := strconv.Atoi(m[1])
+	minor, _ := strconv.Atoi(m[2])
+	return major > 3 || major == 3 && minor >= 8
+}
+
+// geminiSpeechBody sends the instructions as speech_metadata to newer models. Earlier ones get them in front of the
+// text as a style line they do not read aloud.
 func geminiSpeechBody(in speechRequest) map[string]any {
-	text := in.Text
+	part := map[string]any{"text": in.Text}
 	if style := strings.TrimRight(strings.TrimSpace(in.Instructions), " :"); style != "" {
-		text = style + ": " + text
+		if geminiStyleBeside(in.Model) {
+			part["speech_metadata"] = map[string]string{"style": style}
+		} else {
+			part["text"] = style + ": " + in.Text
+		}
 	}
 	voice := map[string]any{"prebuiltVoiceConfig": map[string]string{"voiceName": cmp.Or(in.Voice, geminiVoices[0])}}
-	return map[string]any{"contents": geminiContents(text), "generationConfig": map[string]any{"responseModalities": []string{"AUDIO"}, "speechConfig": map[string]any{"voiceConfig": voice}}}
+	contents := []any{map[string]any{"role": "user", "parts": []any{part}}}
+	return map[string]any{"contents": contents, "generationConfig": map[string]any{"responseModalities": []string{"AUDIO"}, "speechConfig": map[string]any{"voiceConfig": voice}}}
 }
 
 // geminiInline sends a generateContent request and returns its first inline data part. Without one the model's text

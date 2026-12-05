@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { aspectRatio, pcmToWav, playableAudio } from "./media";
+import { aspectRatio, geminiSpeechBody, pcmToWav, playableAudio } from "./media";
 
 describe("pcmToWav", () => {
   it("writes a mono 16-bit RIFF header with the rate and the sample length", () => {
@@ -34,5 +34,20 @@ describe("pcmToWav", () => {
 describe("aspectRatio", () => {
   it("picks the nearest Gemini ratio", () => {
     expect([aspectRatio("1024x1024"), aspectRatio("1536x1024"), aspectRatio("1024x1536"), aspectRatio("1920x1080"), aspectRatio("auto")]).toEqual(["1:1", "3:2", "2:3", "16:9", undefined]);
+  });
+});
+
+describe("geminiSpeechBody", () => {
+  const style = "Read it like a sleepy otter";
+  const parts = (model: string) => (geminiSpeechBody({ model, text: "Zorp blip.", instructions: style }) as { contents: { parts: unknown[] }[] }).contents[0]?.parts;
+
+  it("keeps the style out of the spoken text of models that read it verbatim", () => {
+    expect(parts("gemini-3.8-flash-tts")).toEqual([{ text: "Zorp blip.", speech_metadata: { style } }]);
+    expect(parts("gemini-4.0-flash-lite-tts")).toEqual([{ text: "Zorp blip.", speech_metadata: { style } }]);
+  });
+
+  it("leads the text with the style for earlier models", () => {
+    expect(parts("gemini-2.5-flash-preview-tts")).toEqual([{ text: `${style}: Zorp blip.` }]);
+    expect(parts("gemini-3.1-flash-tts-preview")).toEqual([{ text: `${style}: Zorp blip.` }]);
   });
 });

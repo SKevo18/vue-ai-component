@@ -170,6 +170,12 @@ func TestKeyMedia(t *testing.T) {
 		t.Fatalf("gemini speech is not the PCM as WAV: %s %x", got.Data[0].MimeType, wav)
 	}
 
+	e.media("alice", "/gemini/speech", `{"model":"gemini-3.8-flash-tts","text":"Ahoj","instructions":"Read calmly:"}`)
+	_, sent = last()
+	if contents, _ := json.Marshal(sent["contents"]); string(contents) != `[{"parts":[{"speech_metadata":{"style":"Read calmly"},"text":"Ahoj"}],"role":"user"}]` {
+		t.Fatalf("gemini 3.8 speech reads the style aloud: %s", contents)
+	}
+
 	e.expect(e.call("alice", http.MethodGet, "/anthropic/image-models", ""), http.StatusNotFound, `"code":"not_supported"`, "anthropic images")
 	e.expect(e.call("alice", http.MethodPost, "/openai/speech", `{"model":"tts-1","text":"hi","voice":"no voice"}`), http.StatusUnprocessableEntity, "voice", "malformed voice")
 }
