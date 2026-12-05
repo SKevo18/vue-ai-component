@@ -43,7 +43,9 @@ export declare function openaiSpeechModels(list: {
 }[]): AiModel[];
 export declare function openaiSpeechBody(request: SpeechRequest): Record<string, unknown>;
 export declare const audioType: (format: SpeechRequest["format"]) => "audio/wav" | "audio/mpeg";
-/** Gemini reads no separate style, so the instructions lead the text as a line the model does not read aloud */
+/** Gemini 3.8 and later TTS models read the text verbatim and take the style as `speech_metadata` beside it */
+export declare function geminiStyleBeside(model: string): boolean;
+/** Earlier Gemini TTS models read no separate style, so the instructions lead the text as a line the model does not read aloud */
 export declare function geminiSpeechBody(request: SpeechRequest): Record<string, unknown>;
 /** a WAV file of 16-bit little-endian PCM */
 export declare function pcmToWav(pcm: Uint8Array, rate?: number, channels?: number): Uint8Array<ArrayBuffer>;

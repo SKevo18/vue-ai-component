@@ -2143,13 +2143,23 @@ function openaiSpeechBody(request) {
 	};
 }
 var audioType = (format) => format === "wav" ? "audio/wav" : "audio/mpeg";
-/** Gemini reads no separate style, so the instructions lead the text as a line the model does not read aloud */
+/** Gemini 3.8 and later TTS models read the text verbatim and take the style as `speech_metadata` beside it */
+function geminiStyleBeside(model) {
+	const version = /gemini-(\d+)\.(\d+)/.exec(model);
+	if (!version) return false;
+	const [major, minor] = [Number(version[1]), Number(version[2])];
+	return major > 3 || major === 3 && minor >= 8;
+}
+/** Earlier Gemini TTS models read no separate style, so the instructions lead the text as a line the model does not read aloud */
 function geminiSpeechBody(request) {
 	const style = request.instructions?.trim().replace(/[\s:]+$/, "");
 	return {
 		contents: [{
 			role: "user",
-			parts: [{ text: style ? `${style}: ${request.text}` : request.text }]
+			parts: [!style ? { text: request.text } : geminiStyleBeside(request.model) ? {
+				text: request.text,
+				speech_metadata: { style }
+			} : { text: `${style}: ${request.text}` }]
 		}],
 		generationConfig: {
 			responseModalities: ["AUDIO"],
