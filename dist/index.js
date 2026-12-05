@@ -1,4 +1,4 @@
-import { Fragment, Teleport, computed, createBlock, createCommentVNode, createElementBlock, createElementVNode, createSlots, createTextVNode, createVNode, defineComponent, inject, mergeModels, nextTick, normalizeClass, normalizeStyle, onBeforeUnmount, onMounted, openBlock, reactive, ref, renderList, renderSlot, resolveDynamicComponent, toDisplayString, toRaw, toValue, unref, useModel, vModelCheckbox, vModelDynamic, vModelText, watch, withCtx, withDirectives, withKeys, withModifiers } from "vue";
+import { Fragment, Teleport, computed, createBlock, createCommentVNode, createElementBlock, createElementVNode, createSlots, createTextVNode, createVNode, defineComponent, h, inject, mergeModels, nextTick, normalizeClass, normalizeStyle, onBeforeUnmount, onMounted, openBlock, reactive, ref, render, renderList, renderSlot, resolveDynamicComponent, toDisplayString, toRaw, toValue, unref, useModel, vModelCheckbox, vModelDynamic, vModelText, watch, withCtx, withDirectives, withKeys, withModifiers } from "vue";
 import DOMPurify from "dompurify";
 import MarkdownIt from "markdown-it";
 import { AlertCircle, ArrowLeft, ArrowUp, AtSign, Ban, Check, CheckCheck, ChevronDown, ChevronLeft, ChevronRight, Circle, CircleCheck, CircleDot, CircleSlash, ClipboardPaste, Copy, Download, ExternalLink, Eye, EyeOff, File as File$1, FileDown, FileText, Folder, Globe, Hash, History, Image as Image$1, Link2, LogOut, Mail, NotebookText, Paperclip, Pencil, RotateCcw, Search, Settings, ShieldAlert, ShieldCheck, ShieldQuestion, Sparkles, Square, SquarePen, Trash2, TriangleAlert, User, X } from "@lucide/vue";
@@ -1410,6 +1410,7 @@ function createChatAttachments(state, store, deps) {
 	});
 	async function add(file) {
 		state.adding.push(file.name);
+		let ref = null;
 		try {
 			const inspected = await inspectAttachment(file);
 			const id = randomId(9);
@@ -1418,21 +1419,21 @@ function createChatAttachments(state, store, deps) {
 				id,
 				conversationId: state.conversationId
 			});
-			const ref = {
+			ref = {
 				uri: `attachment://${id}`,
 				label: file.name,
 				size: inspected.size,
 				icon: ICONS$1[inspected.kind]
 			};
-			deps.attach(ref);
-			await deps.saveNow();
-			return ref;
 		} catch (e) {
 			state.attachError = `${file.name}: ${e instanceof AttachmentError ? deps.t(`attachments.${e.code}`) : errorText(e)}`;
-			return null;
 		} finally {
 			state.adding.splice(state.adding.indexOf(file.name), 1);
 		}
+		if (!ref) return null;
+		deps.attach(ref);
+		await deps.saveNow();
+		return ref;
 	}
 	function closePreview() {
 		previewRequest++;
@@ -1471,6 +1472,9 @@ function createChatAttachments(state, store, deps) {
 		async files() {
 			const uris = /* @__PURE__ */ new Set();
 			for (const e of state.entries) if (e.role === "user") for (const r of e.resources ?? []) uris.add(r.uri);
+			else if (e.role === "tool") {
+				for (const image of e.images ?? []) if (!image.page) uris.add(image.uri);
+			}
 			for (const r of state.attached) uris.add(r.uri);
 			return (await Promise.all([...uris].filter((u) => schemeOf(u) === "attachment").map((uri) => record(uri).then((r) => attachedFile(uri, r), () => null)))).filter((f) => f !== null);
 		},
@@ -1717,46 +1721,51 @@ function mcpHarnessTool(tool, client, server, name = tool.name) {
 }
 // src/harness/catalog.ts
 var LIST_TIMEOUT_MS = 15e3;
-function createCatalog(state, options, { servers, namespaces, skills, locale, contextItems }) {
+async function serverTools(state, servers, id, client, refresh) {
+	const late = Promise.withResolvers();
+	const timer = setTimeout(() => late.reject(/* @__PURE__ */ new Error("The server did not answer in time.")), LIST_TIMEOUT_MS);
+	try {
+		const listing = (async () => [await client.connect(), await client.listTools({ refresh })])();
+		const [info, list] = await Promise.race([listing, late.promise]);
+		state.mcp[id] = {
+			name: servers.names[id] ?? id,
+			info,
+			error: ""
+		};
+		return list;
+	} catch (e) {
+		state.mcp[id] = {
+			name: servers.names[id] ?? id,
+			info: state.mcp[id]?.info ?? null,
+			error: errorText(e)
+		};
+		return [];
+	} finally {
+		clearTimeout(timer);
+	}
+}
+async function mcpTools(state, servers, entries, refresh) {
+	const lists = await Promise.all(entries.map(async ([id, client]) => ({
+		id,
+		client,
+		tools: await serverTools(state, servers, id, client, refresh)
+	})));
+	const offered = /* @__PURE__ */ new Map();
+	for (const { tools } of lists) for (const tool of tools) offered.set(tool.name, (offered.get(tool.name) ?? 0) + 1);
+	return lists.flatMap(({ id, client, tools }) => tools.map((tool) => mcpHarnessTool(tool, client, id, offered.get(tool.name) > 1 ? `${id}__${tool.name}`.slice(0, 64) : tool.name)));
+}
+async function fromServers(state, entries, list) {
+	return (await Promise.all(entries.map(([id, client]) => state.mcp[id]?.info?.capabilities.resources ? list(client).catch(() => []) : []))).flat();
+}
+function serverInstructions(state, entries) {
+	const connected = entries.flatMap(([id]) => state.mcp[id]?.info ? [[id, state.mcp[id].info]] : []);
+	if (entries.length === 1) return connected[0]?.[1].instructions;
+	return connected.flatMap(([id, info]) => info.instructions?.trim() ? [`## ${id}\n${info.instructions.trim()}`] : []).join("\n\n") || void 0;
+}
+function createCatalog(state, options, { servers, namespaces, skills, locale, contextItems, imageTool }) {
 	let toolsPromise = null;
 	let skillsListed = false;
 	const entries = Object.entries(servers.clients);
-	async function serverTools(id, client, refresh) {
-		const late = Promise.withResolvers();
-		const timer = setTimeout(() => late.reject(/* @__PURE__ */ new Error("The server did not answer in time.")), LIST_TIMEOUT_MS);
-		try {
-			const listing = (async () => [await client.connect(), await client.listTools({ refresh })])();
-			const [info, list] = await Promise.race([listing, late.promise]);
-			state.mcp[id] = {
-				name: servers.names[id] ?? id,
-				info,
-				error: ""
-			};
-			return list;
-		} catch (e) {
-			state.mcp[id] = {
-				name: servers.names[id] ?? id,
-				info: state.mcp[id]?.info ?? null,
-				error: errorText(e)
-			};
-			return [];
-		} finally {
-			clearTimeout(timer);
-		}
-	}
-	async function mcpTools(refresh) {
-		const lists = await Promise.all(entries.map(async ([id, client]) => ({
-			id,
-			client,
-			tools: await serverTools(id, client, refresh)
-		})));
-		const offered = /* @__PURE__ */ new Map();
-		for (const { tools } of lists) for (const tool of tools) offered.set(tool.name, (offered.get(tool.name) ?? 0) + 1);
-		return lists.flatMap(({ id, client, tools }) => tools.map((tool) => mcpHarnessTool(tool, client, id, offered.get(tool.name) > 1 ? `${id}__${tool.name}`.slice(0, 64) : tool.name)));
-	}
-	async function fromServers(list) {
-		return (await Promise.all(entries.map(([id, client]) => state.mcp[id]?.info?.capabilities.resources ? list(client).catch(() => []) : []))).flat();
-	}
 	async function promptSkills() {
 		const served = await skills.list(!skillsListed);
 		skillsListed = true;
@@ -1767,11 +1776,6 @@ function createCatalog(state, options, { servers, namespaces, skills, locale, co
 			server
 		})), ...options.skills ?? []];
 	}
-	function serverInstructions() {
-		const connected = entries.flatMap(([id]) => state.mcp[id]?.info ? [[id, state.mcp[id].info]] : []);
-		if (entries.length === 1) return connected[0]?.[1].instructions;
-		return connected.flatMap(([id, info]) => info.instructions?.trim() ? [`## ${id}\n${info.instructions.trim()}`] : []).join("\n\n") || void 0;
-	}
 	return {
 		tools(refresh = false) {
 			if (!toolsPromise || refresh || Object.values(state.mcp).some((s) => s.error)) {
@@ -1779,24 +1783,26 @@ function createCatalog(state, options, { servers, namespaces, skills, locale, co
 				const builtins = [readTool(namespaces, skills.isSkill), planTool];
 				const local = (options.tools ?? []).filter((tool) => !builtins.some((b) => b.name === tool.name));
 				const taken = new Set([...builtins, ...local].map((tool) => tool.name));
-				toolsPromise = mcpTools(refresh).then((list) => {
+				toolsPromise = mcpTools(state, servers, entries, refresh).then((list) => {
 					const offered = [...list.filter((tool) => !taken.has(tool.name)), ...local];
 					state.toolTitles = Object.fromEntries(offered.flatMap((tool) => tool.title ? [[tool.name, tool.title]] : []));
 					return [...offered, ...builtins];
 				});
 			}
-			return toolsPromise;
+			const image = imageTool();
+			if (!image) return toolsPromise;
+			return toolsPromise.then((list) => list.some((tool) => tool.name === image.name) ? list : [...list, image]);
 		},
 		forgetTools() {
 			toolsPromise = null;
 			skillsListed = false;
 		},
 		async systemPrompt() {
-			const templates = await fromServers((client) => client.listResourceTemplates());
+			const templates = await fromServers(state, entries, (client) => client.listResourceTemplates());
 			const info = entries.length === 1 ? state.mcp[entries[0][0]]?.info?.serverInfo : void 0;
 			return systemPrompt({
 				appName: options.name ?? info?.title ?? info?.name ?? "this app",
-				serverInstructions: serverInstructions(),
+				serverInstructions: serverInstructions(state, entries),
 				appInstructions: toValue(options.instructions),
 				namespaces: [...templates.map((tpl) => ({
 					template: tpl.uriTemplate,
@@ -1975,6 +1981,405 @@ async function conversationExport({ state, stored, current, catalog, connection,
 	return {
 		filename: `ai-conversation-${exportedAt.slice(0, 19).replace(/[-:]/g, "").replace("T", "-")}-${stored.id.slice(0, 8)}.json`,
 		json: JSON.stringify(data, null, 2)
+	};
+}
+// src/providers/media.ts
+/** the pixel size of each shape, sizes every image model accepts */
+var IMAGE_SIZES = {
+	square: "1024x1024",
+	landscape: "1536x1024",
+	portrait: "1024x1536"
+};
+var ASPECT_RATIOS = [
+	"1:1",
+	"16:9",
+	"9:16",
+	"3:2",
+	"2:3"
+];
+/** the Gemini aspect ratio nearest to a `WxH` size, undefined for `auto` or a malformed size */
+function aspectRatio(size) {
+	const match = /^(\d+)x(\d+)$/.exec(size);
+	const target = match ? Math.log(Number(match[1]) / Number(match[2])) : NaN;
+	if (!Number.isFinite(target)) return void 0;
+	let best;
+	let distance = Number.POSITIVE_INFINITY;
+	for (const ratio of ASPECT_RATIOS) {
+		const [w, h] = ratio.split(":").map(Number);
+		const d = Math.abs(Math.log(w / h) - target);
+		if (d < distance) [best, distance] = [ratio, d];
+	}
+	return best;
+}
+/** the generateContent models of a kind, told apart by their ids */
+function geminiKind(id) {
+	if (/tts/.test(id)) return "speech";
+	if (/image/.test(id)) return "image";
+	return "chat";
+}
+function openaiImageBody(request) {
+	const { model, prompt, size, quality, background } = request;
+	return {
+		model,
+		prompt,
+		size,
+		n: 1,
+		...quality && { quality },
+		...background && { background }
+	};
+}
+/** the first image of an Images API answer, `{data: [{b64_json}], output_format}` */
+function openaiImage(answer) {
+	const data = answer.data?.[0]?.b64_json;
+	if (!data) throw new AiError("server", "The image service returned no image.");
+	return {
+		data,
+		mimeType: `image/${answer.output_format ?? "png"}`
+	};
+}
+function geminiImageBody(request) {
+	const ratio = aspectRatio(request.size);
+	return {
+		contents: [{
+			role: "user",
+			parts: [{ text: request.prompt }]
+		}],
+		generationConfig: {
+			responseModalities: ["IMAGE"],
+			...ratio && { imageConfig: { aspectRatio: ratio } }
+		}
+	};
+}
+/** the first inline data part of a generateContent answer, or an error with the text the model wrote instead */
+function geminiInline(answer, what) {
+	const candidate = answer.candidates?.[0];
+	const parts = candidate?.content?.parts ?? [];
+	const inline = parts.find((p) => p.inlineData?.data)?.inlineData;
+	if (inline?.data) return {
+		data: inline.data,
+		mimeType: inline.mimeType ?? (what === "image" ? "image/png" : "audio/L16;codec=pcm;rate=24000")
+	};
+	const said = parts.map((p) => p.text ?? "").join("").trim();
+	const reason = answer.promptFeedback?.blockReason ?? candidate?.finishReason;
+	throw new AiError("bad_request", said || `The model returned no ${what}${reason ? ` (${reason})` : ""}.`);
+}
+var OPENAI_VOICES = [
+	"marin",
+	"alloy",
+	"ash",
+	"ballad",
+	"cedar",
+	"coral",
+	"echo",
+	"fable",
+	"nova",
+	"onyx",
+	"sage",
+	"shimmer",
+	"verse"
+];
+/** tts-1 and tts-1-hd know only the older voices */
+var OPENAI_TTS1_VOICES = [
+	"alloy",
+	"ash",
+	"coral",
+	"echo",
+	"fable",
+	"nova",
+	"onyx",
+	"sage",
+	"shimmer"
+];
+var GEMINI_VOICES = [
+	"Kore",
+	"Zephyr",
+	"Puck",
+	"Charon",
+	"Fenrir",
+	"Leda",
+	"Orus",
+	"Aoede",
+	"Callirrhoe",
+	"Autonoe",
+	"Enceladus",
+	"Iapetus",
+	"Umbriel",
+	"Algieba",
+	"Despina",
+	"Erinome",
+	"Algenib",
+	"Rasalgethi",
+	"Laomedeia",
+	"Achernar",
+	"Alnilam",
+	"Schedar",
+	"Gacrux",
+	"Pulcherrima",
+	"Achird",
+	"Zubenelgenubi",
+	"Vindemiatrix",
+	"Sadachbia",
+	"Sadaltager",
+	"Sulafat"
+];
+var isTts1 = (model) => /^tts-1/.test(model);
+/** the tts models of an OpenAI model list, gpt-4o-mini-tts first, then tts-1-hd and tts-1, newest first within each */
+function openaiSpeechModels(list) {
+	const rank = (id) => !isTts1(id) ? 0 : /^tts-1-hd/.test(id) ? 1 : 2;
+	return list.filter((m) => /tts/.test(m.id)).toSorted((a, b) => rank(a.id) - rank(b.id) || (b.created ?? 0) - (a.created ?? 0)).map((m) => ({
+		id: m.id,
+		voices: isTts1(m.id) ? OPENAI_TTS1_VOICES : OPENAI_VOICES
+	}));
+}
+function openaiSpeechBody(request) {
+	const { model, text, instructions } = request;
+	const voices = isTts1(model) ? OPENAI_TTS1_VOICES : OPENAI_VOICES;
+	return {
+		model,
+		input: text,
+		voice: request.voice || voices[0],
+		response_format: request.format ?? "mp3",
+		...instructions && !isTts1(model) && { instructions }
+	};
+}
+var audioType = (format) => format === "wav" ? "audio/wav" : "audio/mpeg";
+/** Gemini reads no separate style, so the instructions lead the text as a line the model does not read aloud */
+function geminiSpeechBody(request) {
+	const style = request.instructions?.trim().replace(/[\s:]+$/, "");
+	return {
+		contents: [{
+			role: "user",
+			parts: [{ text: style ? `${style}: ${request.text}` : request.text }]
+		}],
+		generationConfig: {
+			responseModalities: ["AUDIO"],
+			speechConfig: { voiceConfig: { prebuiltVoiceConfig: { voiceName: request.voice || GEMINI_VOICES[0] } } }
+		}
+	};
+}
+/** a WAV file of 16-bit little-endian PCM */
+function pcmToWav(pcm, rate = 24e3, channels = 1) {
+	const out = new Uint8Array(44 + pcm.length);
+	const view = new DataView(out.buffer);
+	const ascii = (offset, text) => {
+		for (let i = 0; i < text.length; i++) out[offset + i] = text.charCodeAt(i);
+	};
+	ascii(0, "RIFF");
+	view.setUint32(4, 36 + pcm.length, true);
+	ascii(8, "WAVE");
+	ascii(12, "fmt ");
+	view.setUint32(16, 16, true);
+	view.setUint16(20, 1, true);
+	view.setUint16(22, channels, true);
+	view.setUint32(24, rate, true);
+	view.setUint32(28, rate * channels * 2, true);
+	view.setUint16(32, channels * 2, true);
+	view.setUint16(34, 16, true);
+	ascii(36, "data");
+	view.setUint32(40, pcm.length, true);
+	out.set(pcm, 44);
+	return out;
+}
+/** raw PCM (`audio/L16;rate=24000` or `audio/pcm`) becomes WAV, other audio stays as it is */
+async function playableAudio(audio) {
+	const type = audio.mimeType.toLowerCase();
+	if (!type.startsWith("audio/l16") && !type.startsWith("audio/pcm")) return audio;
+	const rate = Number(/rate=(\d+)/.exec(type)?.[1] ?? 24e3);
+	const channels = Number(/channels=(\d+)/.exec(type)?.[1] ?? 1);
+	const pcm = new Uint8Array(await fromBase64(audio.data, audio.mimeType).arrayBuffer());
+	return {
+		data: await base64(new Blob([pcmToWav(pcm, rate, channels)])),
+		mimeType: "audio/wav"
+	};
+}
+// src/harness/media.ts
+var IMAGE_TOOL = "generate_image";
+function createSelection(state, backend, kind, { t, init, setPreferences }) {
+	const image = kind === "image";
+	const lister = image ? backend.imageModels : backend.speechModels;
+	const supported = !!lister && !!(image ? backend.generateImage : backend.synthesizeSpeech);
+	const lists = () => image ? state.imageModels : state.speechModels;
+	const chosen = () => image ? [state.preferences.imageConnection, state.preferences.imageModels] : [state.preferences.speechConnection, state.preferences.speechModels];
+	const usable = computed(() => state.connections.filter((c) => c.enabled && c.connected));
+	const pending = /* @__PURE__ */ new Map();
+	const connection = computed(() => {
+		const [id] = chosen();
+		if (!supported || id === "none") return null;
+		return usable.value.find((c) => c.id === id) ?? usable.value.find((c) => lists()[c.id]?.items.length) ?? null;
+	});
+	const model = computed(() => {
+		const c = connection.value;
+		return c ? chosen()[1][c.id] || lists()[c.id]?.items[0]?.id || "" : "";
+	});
+	const entry = computed(() => connection.value ? lists()[connection.value.id]?.items.find((m) => m.id === model.value) : void 0);
+	function load(id, refresh = false) {
+		const current = lists()[id];
+		if (!lister || current?.items.length && !refresh) return Promise.resolve();
+		const running = pending.get(id);
+		if (running) return running;
+		lists()[id] = {
+			items: current?.items ?? [],
+			loading: true,
+			error: ""
+		};
+		const done = (async () => {
+			try {
+				lists()[id] = {
+					items: await lister.call(backend, id),
+					loading: false,
+					error: ""
+				};
+			} catch (e) {
+				lists()[id] = {
+					items: current?.items ?? [],
+					loading: false,
+					error: errorText(e)
+				};
+			} finally {
+				pending.delete(id);
+			}
+		})();
+		pending.set(id, done);
+		return done;
+	}
+	if (supported) watch(() => usable.value.map((c) => c.id).join("\n"), (now, before) => {
+		const old = new Set(before.split("\n"));
+		for (const id of now.split("\n")) if (id && !old.has(id)) load(id, true);
+	});
+	return {
+		connection,
+		model,
+		entry,
+		load,
+		async select(choice) {
+			if (!choice) return setPreferences(image ? { imageConnection: "none" } : { speechConnection: "none" });
+			const models = {
+				...chosen()[1],
+				[choice.connection]: choice.model
+			};
+			await setPreferences(image ? {
+				imageConnection: choice.connection,
+				imageModels: models
+			} : {
+				speechConnection: choice.connection,
+				speechModels: models
+			});
+			load(choice.connection);
+		},
+		async target() {
+			await init();
+			if (!connection.value) await Promise.all(usable.value.map((c) => load(c.id)));
+			const c = connection.value;
+			if (!c) throw new AiError("bad_request", t(image ? "media.noImages" : "media.noSpeech"));
+			if (!model.value) await load(c.id);
+			if (!model.value) throw new AiError("bad_request", lists()[c.id]?.error || t(image ? "media.noImages" : "media.noSpeech"));
+			return {
+				connection: c,
+				model: model.value
+			};
+		}
+	};
+}
+function createMedia(state, backend, deps) {
+	const images = createSelection(state, backend, "image", deps);
+	const speech = createSelection(state, backend, "speech", deps);
+	const voices = computed(() => speech.entry.value?.voices ?? []);
+	const voice = computed(() => {
+		const saved = speech.connection.value ? state.preferences.speechVoices[speech.connection.value.id] : void 0;
+		return saved && (!voices.value.length || voices.value.includes(saved)) ? saved : voices.value[0] ?? "";
+	});
+	return {
+		images,
+		speech,
+		voices,
+		voice,
+		async selectVoice(chosen) {
+			const c = speech.connection.value;
+			if (c) await deps.setPreferences({ speechVoices: {
+				...state.preferences.speechVoices,
+				[c.id]: chosen
+			} });
+		},
+		async generateImage(prompt, options = {}) {
+			const { connection, model } = await images.target();
+			if (!backend.generateImage) throw new AiError("bad_request", deps.t("media.noImages"));
+			const request = {
+				model,
+				prompt,
+				size: IMAGE_SIZES[options.size ?? "square"],
+				...options.quality && { quality: options.quality },
+				...options.background && { background: options.background }
+			};
+			return {
+				content: await backend.generateImage(connection.id, request, options.signal),
+				model
+			};
+		},
+		async synthesizeSpeech(text, options = {}) {
+			const { connection, model } = await speech.target();
+			if (!backend.synthesizeSpeech) throw new AiError("bad_request", deps.t("media.noSpeech"));
+			const chosen = options.voice || voice.value;
+			const request = {
+				model,
+				text,
+				...chosen && { voice: chosen },
+				...options.instructions && { instructions: options.instructions }
+			};
+			return {
+				content: await playableAudio(await backend.synthesizeSpeech(connection.id, request, options.signal)),
+				model,
+				voice: chosen
+			};
+		}
+	};
+}
+/** the built-in image tool, offered while an image model is chosen */
+function imageTool(generate) {
+	return {
+		name: IMAGE_TOOL,
+		title: "Generate image",
+		description: "Generate an image from a description. The image is saved to this chat as an attachment:// URI that you can link for the user, read, or pass to tools that use the chat's files. Describe the subject, style, composition and colours, and quote any text the image must show. Each image costs the user money, so make one per request unless asked for more.",
+		parameters: {
+			type: "object",
+			properties: {
+				prompt: {
+					type: "string",
+					description: "What the image shows, in detail."
+				},
+				size: {
+					type: "string",
+					enum: [
+						"square",
+						"landscape",
+						"portrait"
+					],
+					description: "Shape of the image, default square."
+				},
+				background: {
+					type: "string",
+					enum: ["opaque", "transparent"],
+					description: "Transparent suits cut-out graphics such as icons. Not every model supports it."
+				}
+			},
+			required: ["prompt"],
+			additionalProperties: false
+		},
+		approval: "auto",
+		readOnly: true,
+		async run(args, ctx) {
+			const size = args.size ?? "square";
+			const background = args.background;
+			const { content, model } = await generate(String(args.prompt), {
+				size,
+				background,
+				signal: ctx.signal
+			});
+			const ref = await ctx.saveImage(content);
+			return {
+				text: `Saved the image as ${ref.uri} (${IMAGE_SIZES[size]}, ${content.mimeType}, made by ${model}). The user sees it with this tool call.`,
+				images: [ref]
+			};
+		}
 	};
 }
 // src/harness/persistence.ts
@@ -2267,9 +2672,6 @@ var en = {
 	retry: "Retry",
 	dismiss: "Dismiss",
 	dropFiles: "Drop files to attach",
-	moreChips: "+{count}",
-	moreChipsLabel: "Show {count} more",
-	fewerChips: "Less",
 	copy: "Copy",
 	copied: "Copied",
 	usageIn: "{input} in",
@@ -2313,7 +2715,9 @@ var en = {
 		result: "Result",
 		rejected: "Declined",
 		read: "Read",
-		plan: "Plan"
+		plan: "Plan",
+		image: "Image",
+		openImage: "Open image"
 	},
 	approval: {
 		ask: "Allow this change?",
@@ -2416,6 +2820,14 @@ var en = {
 		clearBrowserKeysConfirm: "Remove all API keys stored by this assistant in this browser? Server keys and signed-in accounts will not be changed.",
 		noConnections: "No AI provider is available."
 	},
+	media: {
+		images: "Images",
+		speech: "Speech",
+		voice: "Voice",
+		off: "Off",
+		noImages: "No image model is chosen. Pick one in the settings.",
+		noSpeech: "No speech model is chosen. Pick one in the settings."
+	},
 	errors: {
 		tools: "Tools from {name} are unavailable.",
 		storage: "Chats could not be stored: {message}",
@@ -2449,9 +2861,6 @@ var sk = {
 	retry: "Skúsiť znova",
 	dismiss: "Skryť",
 	dropFiles: "Pustite súbory, ktoré chcete priložiť",
-	moreChips: "+{count}",
-	moreChipsLabel: "Zobraziť ďalšie ({count})",
-	fewerChips: "Menej",
 	copy: "Kopírovať",
 	copied: "Skopírované",
 	usageIn: "{input} vstup",
@@ -2495,7 +2904,9 @@ var sk = {
 		result: "Výsledok",
 		rejected: "Zamietnuté",
 		read: "Čítanie",
-		plan: "Plán"
+		plan: "Plán",
+		image: "Obrázok",
+		openImage: "Otvoriť obrázok"
 	},
 	approval: {
 		ask: "Povoliť túto zmenu?",
@@ -2597,6 +3008,14 @@ var sk = {
 		clearBrowserKeys: "Vymazať všetky kľúče v prehliadači",
 		clearBrowserKeysConfirm: "Odstrániť všetky API kľúče uložené týmto asistentom v tomto prehliadači? Kľúče na serveri ani prihlásené účty sa nezmenia.",
 		noConnections: "Nie je dostupný žiadny poskytovateľ AI."
+	},
+	media: {
+		images: "Obrázky",
+		speech: "Reč",
+		voice: "Hlas",
+		off: "Vypnuté",
+		noImages: "Nie je vybraný model na obrázky. Vyberte ho v nastaveniach.",
+		noSpeech: "Nie je vybraný model na reč. Vyberte ho v nastaveniach."
 	},
 	errors: {
 		tools: "Nástroje zo služby {name} nie sú dostupné.",
@@ -3671,7 +4090,12 @@ var DEFAULT_PREFERENCES = {
 	models: {},
 	autoApproveWrites: false,
 	autoApproveExternal: false,
-	conversation: null
+	conversation: null,
+	imageConnection: null,
+	imageModels: {},
+	speechConnection: null,
+	speechModels: {},
+	speechVoices: {}
 };
 /** one JSON value under `<prefix>preferences` */
 function createLocalPreferencesStore(options = {}) {
@@ -3721,6 +4145,8 @@ function createAi(options) {
 		connectionsLoaded: false,
 		connectionsError: "",
 		models: {},
+		imageModels: {},
+		speechModels: {},
 		preferences: { ...DEFAULT_PREFERENCES },
 		conversationId: randomId(),
 		title: "",
@@ -3780,12 +4206,19 @@ function createAi(options) {
 	});
 	namespaces.register(attachments.namespace);
 	for (const ns of options.namespaces ?? []) namespaces.register(ns);
+	const media = createMedia(state, options.backend, {
+		t,
+		init,
+		setPreferences
+	});
+	const generateImageTool = imageTool(media.generateImage);
 	const catalog = createCatalog(state, options, {
 		servers,
 		namespaces,
 		skills,
 		locale,
-		contextItems
+		contextItems,
+		imageTool: () => media.images.model.value ? generateImageTool : null
 	});
 	const approvals = createApprovals(state, options, hasServers ? servers : null);
 	let initPromise = null;
@@ -3929,12 +4362,14 @@ function createAi(options) {
 		stop();
 		await runDone;
 	}
-	async function send(text = state.draft) {
-		const content = text.trim();
-		if (!content || state.running || sending) return;
+	async function send(text) {
+		const fromDraft = text === void 0 || text === state.draft;
+		if (!(text ?? state.draft).trim() || state.running || sending) return;
 		sending = true;
 		try {
 			await init();
+			const content = (fromDraft ? state.draft : text ?? "").trim();
+			if (!content) return;
 			let message = content;
 			if (content.length > 12e3) {
 				const ref = await attachments.attachText(content, "message.txt");
@@ -3949,7 +4384,7 @@ function createAi(options) {
 			});
 			if (!state.title) state.title = titleOf(content);
 			state.attached = [];
-			if (text === state.draft) state.draft = "";
+			if (fromDraft) state.draft = "";
 			if (state.preferences.conversation !== state.conversationId) setPreferences({ conversation: state.conversationId });
 		} finally {
 			sending = false;
@@ -4035,10 +4470,57 @@ function createAi(options) {
 		get suggestions() {
 			return suggestions.value;
 		},
+		get imagesReady() {
+			return media.images.model.value !== "";
+		},
+		get imageConnection() {
+			return media.images.connection.value;
+		},
+		get imageModel() {
+			return media.images.model.value;
+		},
+		get speechReady() {
+			return media.speech.model.value !== "";
+		},
+		get speechConnection() {
+			return media.speech.connection.value;
+		},
+		get speechModel() {
+			return media.speech.model.value;
+		},
+		get speechVoices() {
+			return media.voices.value;
+		},
+		get speechVoice() {
+			return media.voice.value;
+		},
 		init,
 		refreshConnections: connections.refreshConnections,
 		loadModels: connections.loadModels,
 		select: connections.select,
+		selectImageModel: media.images.select,
+		selectSpeechModel: media.speech.select,
+		selectSpeechVoice: media.selectVoice,
+		async loadMediaModels(id, refresh) {
+			await Promise.all([media.images.load(id, refresh), media.speech.load(id, refresh)]);
+		},
+		async generateImage(prompt, opts) {
+			const { content, model: used } = await media.generateImage(prompt, opts);
+			return {
+				blob: fromBase64(content.data, content.mimeType),
+				mimeType: content.mimeType,
+				model: used
+			};
+		},
+		async synthesizeSpeech(text, opts) {
+			const { content, model: used, voice } = await media.synthesizeSpeech(text, opts);
+			return {
+				blob: fromBase64(content.data, content.mimeType),
+				mimeType: content.mimeType,
+				model: used,
+				voice
+			};
+		},
 		setPreferences,
 		send,
 		compose,
@@ -4186,6 +4668,69 @@ var BASES = {
 function mask(key) {
 	return key.length > 12 ? `${key.slice(0, 3)}...${key.slice(-4)}` : "...";
 }
+function headers(p, key) {
+	if (p === "openai") return { Authorization: `Bearer ${key}` };
+	if (p === "anthropic") return {
+		"x-api-key": key,
+		"anthropic-version": "2023-06-01",
+		"anthropic-dangerous-direct-browser-access": "true"
+	};
+	return { "x-goog-api-key": key };
+}
+function missingKey(p) {
+	return new AiError("auth", `No ${VENDORS[p].name} key is saved`);
+}
+async function listModels(api, p, key, kind, signal) {
+	if (!key) throw missingKey(p);
+	const get = async (path) => await (await send(() => api.fetch(api.base(p) + path, {
+		headers: headers(p, key),
+		signal
+	}), signal)).json();
+	if (p === "openai") {
+		const all = (await get("/v1/models")).data ?? [];
+		if (kind === "speech") return openaiSpeechModels(all);
+		const wanted = kind === "image" ? (id) => /^gpt-image/.test(id) : (id) => /^(gpt-|chatgpt-|o\d)/.test(id) && !OPENAI_SKIP.test(id);
+		return all.filter((m) => wanted(m.id)).sort((a, b) => (b.created ?? 0) - (a.created ?? 0)).map((m) => ({ id: m.id }));
+	}
+	if (p === "anthropic") {
+		if (kind !== "chat") return [];
+		return ((await get("/v1/models?limit=1000")).data ?? []).map((m) => ({
+			id: m.id,
+			name: m.display_name
+		}));
+	}
+	return ((await get("/v1beta/models?pageSize=1000")).models ?? []).filter((m) => m.supportedGenerationMethods?.includes("generateContent") && /gemini/.test(m.name)).map((m) => ({
+		id: m.name.replace(/^models\//, ""),
+		name: m.displayName,
+		...kind === "speech" && { voices: GEMINI_VOICES }
+	})).filter((m) => geminiKind(m.id) === kind).sort((a, b) => b.id.localeCompare(a.id));
+}
+async function post(api, p, key, path, body, signal) {
+	if (!key) throw missingKey(p);
+	return send(() => api.fetch(api.base(p) + path, {
+		method: "POST",
+		headers: {
+			...headers(p, key),
+			"Content-Type": "application/json"
+		},
+		body: JSON.stringify(body),
+		signal
+	}), signal);
+}
+var generateContent = (model) => `/v1beta/models/${encodeURIComponent(model)}:generateContent`;
+async function generateImage(api, p, key, request, signal) {
+	if (p === "openai") return openaiImage(await (await post(api, p, key, "/v1/images/generations", openaiImageBody(request), signal)).json());
+	if (p === "gemini") return geminiInline(await (await post(api, p, key, generateContent(request.model), geminiImageBody(request), signal)).json(), "image");
+	throw new AiError("bad_request", `${VENDORS[p].name} cannot generate images`);
+}
+async function synthesizeSpeech(api, p, key, request, signal) {
+	if (p === "openai") return {
+		data: await base64(await (await post(api, p, key, "/v1/audio/speech", openaiSpeechBody(request), signal)).blob()),
+		mimeType: audioType(request.format)
+	};
+	if (p === "gemini") return playableAudio(geminiInline(await (await post(api, p, key, generateContent(request.model), geminiSpeechBody(request), signal)).json(), "audio"));
+	throw new AiError("bad_request", `${VENDORS[p].name} cannot synthesize speech`);
+}
 function createBrowserKeys(options = {}) {
 	const prefix = options.prefix ?? "ai:";
 	const storage = () => options.storage ?? globalThis.localStorage;
@@ -4196,6 +4741,10 @@ function createBrowserKeys(options = {}) {
 	];
 	const doFetch = options.fetch ?? ((input, init) => fetch(input, init));
 	const base = (p) => options.baseUrls?.[p] ?? BASES[p];
+	const api = {
+		fetch: doFetch,
+		base
+	};
 	function provider(id) {
 		const p = providers.find((x) => x === id);
 		if (!p) throw new AiError("bad_request", `Unknown key provider ${id}`);
@@ -4207,31 +4756,6 @@ function createBrowserKeys(options = {}) {
 		} catch {
 			return "";
 		}
-	}
-	function headers(p, key) {
-		if (p === "openai") return { Authorization: `Bearer ${key}` };
-		if (p === "anthropic") return {
-			"x-api-key": key,
-			"anthropic-version": "2023-06-01",
-			"anthropic-dangerous-direct-browser-access": "true"
-		};
-		return { "x-goog-api-key": key };
-	}
-	async function listModels(p, key, signal) {
-		if (!key) throw new AiError("auth", `No ${VENDORS[p].name} key is saved`);
-		const get = async (path) => await (await send(() => doFetch(base(p) + path, {
-			headers: headers(p, key),
-			signal
-		}), signal)).json();
-		if (p === "openai") return ((await get("/v1/models")).data ?? []).filter((m) => /^(gpt-|chatgpt-|o\d)/.test(m.id) && !OPENAI_SKIP.test(m.id)).sort((a, b) => (b.created ?? 0) - (a.created ?? 0)).map((m) => ({ id: m.id }));
-		if (p === "anthropic") return ((await get("/v1/models?limit=1000")).data ?? []).map((m) => ({
-			id: m.id,
-			name: m.display_name
-		}));
-		return ((await get("/v1beta/models?pageSize=1000")).models ?? []).filter((m) => m.supportedGenerationMethods?.includes("generateContent") && /gemini/.test(m.name)).map((m) => ({
-			id: m.name.replace(/^models\//, ""),
-			name: m.displayName
-		})).sort((a, b) => b.id.localeCompare(a.id));
 	}
 	return {
 		async connections() {
@@ -4253,7 +4777,7 @@ function createBrowserKeys(options = {}) {
 		async saveKey(id, key) {
 			const p = provider(id);
 			const trimmed = key?.trim() ?? "";
-			if (trimmed) await listModels(p, trimmed);
+			if (trimmed) await listModels(api, p, trimmed, "chat");
 			try {
 				if (trimmed) storage()?.setItem(`${prefix}key:${p}`, trimmed);
 				else storage()?.removeItem(`${prefix}key:${p}`);
@@ -4268,12 +4792,16 @@ function createBrowserKeys(options = {}) {
 				throw new AiError("unknown", "This browser cannot remove the keys.");
 			}
 		},
-		models: (id, signal) => listModels(provider(id), read(id), signal),
+		models: (id, signal) => listModels(api, provider(id), read(id), "chat", signal),
+		imageModels: (id, signal) => listModels(api, provider(id), read(id), "image", signal),
+		speechModels: (id, signal) => listModels(api, provider(id), read(id), "speech", signal),
+		generateImage: (id, request, signal) => generateImage(api, provider(id), read(id), request, signal),
+		synthesizeSpeech: (id, request, signal) => synthesizeSpeech(api, provider(id), read(id), request, signal),
 		transport(id) {
 			const p = provider(id);
 			return ({ model, body }, signal) => {
 				const key = read(p);
-				if (!key) return Promise.reject(new AiError("auth", `No ${VENDORS[p].name} key is saved`));
+				if (!key) return Promise.reject(missingKey(p));
 				const init = (payload) => ({
 					method: "POST",
 					headers: {
@@ -4340,6 +4868,18 @@ function mergeBackends(...backends) {
 			return b.saveKey(id, key);
 		},
 		models: async (id, signal) => (await owner(id)).models(id, signal),
+		imageModels: async (id, signal) => await (await owner(id)).imageModels?.(id, signal) ?? [],
+		speechModels: async (id, signal) => await (await owner(id)).speechModels?.(id, signal) ?? [],
+		async generateImage(id, request, signal) {
+			const b = await owner(id);
+			if (!b.generateImage) throw new AiError("bad_request", `${id} cannot generate images`);
+			return b.generateImage(id, request, signal);
+		},
+		async synthesizeSpeech(id, request, signal) {
+			const b = await owner(id);
+			if (!b.synthesizeSpeech) throw new AiError("bad_request", `${id} cannot synthesize speech`);
+			return b.synthesizeSpeech(id, request, signal);
+		},
 		transport(id) {
 			return async (request, signal) => (await owner(id)).transport(id)(request, signal);
 		}
@@ -4421,24 +4961,14 @@ function serverError(body) {
 	}
 	return null;
 }
-/**
-* The backend of a server running the aiserver handler: subscription sign-ins and server-stored API keys with the
-* server's chat proxy. Merge it with createBrowserKeys to offer browser-held keys next to the sign-ins.
-*/
-function createServerBackend(options) {
+function serverClient(options) {
 	const base = options.baseUrl.replace(/\/+$/, "");
 	const doFetch = options.fetch ?? ((input, init) => fetch(input, init));
-	const listed = (options.providers ?? ORDER).map((p) => typeof p === "string" ? { id: p } : p);
-	const overrides = new Map(listed.map(({ id, ...rest }) => [id, rest]));
-	const logins = /* @__PURE__ */ new Map();
-	const statuses = /* @__PURE__ */ new Map();
+	const message = (code, fallback) => options.message?.(code, fallback) ?? fallback;
 	function headers(extra = {}) {
 		const h = new Headers(typeof options.headers === "function" ? options.headers() : options.headers);
 		for (const [k, v] of Object.entries(extra)) h.set(k, v);
 		return h;
-	}
-	function message(code, fallback) {
-		return options.message?.(code, fallback) ?? fallback;
 	}
 	async function call(method, path, body, signal) {
 		let res;
@@ -4458,37 +4988,96 @@ function createServerBackend(options) {
 		if (!res.ok) {
 			const e = serverError(text);
 			if (!e) throw toAiError(res.status, text);
-			throw new AiError(res.status === 401 || res.status === 403 || AUTH_CODES.test(e.code) ? "auth" : res.status >= 500 ? "server" : "bad_request", message(e.code, e.message), res.status, e.code);
+			throw new AiError(res.status === 401 || res.status === 403 || AUTH_CODES.test(e.code) ? "auth" : res.status === 429 ? "rate_limit" : res.status >= 500 ? "server" : "bad_request", message(e.code, e.message), res.status, e.code);
 		}
 		return {
 			status: res.status,
 			data: text ? JSON.parse(text) : null
 		};
 	}
+	return {
+		base,
+		fetch: doFetch,
+		headers,
+		message,
+		call
+	};
+}
+/** a chat error of the server itself gets the vendor shape the harness reads, and sign-in errors become 401 */
+async function chatError(res, message) {
+	if (res.ok) return res;
+	const text = await res.text();
+	const e = serverError(text);
+	if (!e || !(e.flat || AUTH_CODES.test(e.code) || e.code.startsWith("oauth_"))) return new Response(text, {
+		status: res.status,
+		headers: res.headers
+	});
+	const status = AUTH_CODES.test(e.code) ? 401 : res.status;
+	return new Response(JSON.stringify({ error: {
+		code: e.code,
+		message: message(e.code, e.message)
+	} }), {
+		status,
+		headers: { "Content-Type": "application/json" }
+	});
+}
+function serverConnection(id, st, override = {}) {
+	const { hint: _hint, ...defaults } = DEFAULTS[id];
+	const { hint: _override, ...over } = override;
+	const here = st.connected && st.key_match !== false;
+	return {
+		...defaults,
+		...over,
+		id,
+		kind: st.kind === "oauth" ? "subscription" : "key",
+		connected: here,
+		account: here ? st.email || st.account_id || void 0 : void 0,
+		enabled: st.enabled
+	};
+}
+/** the image and speech routes. A provider without the kind answers 404, which lists no models. */
+function mediaRoutes(call, provider) {
+	async function list(id, route, signal) {
+		try {
+			const { data } = await call("GET", `/${await provider(id)}/${route}`, void 0, signal);
+			return data.models ?? [];
+		} catch (e) {
+			if (e instanceof AiError && e.status === 404) return [];
+			throw e;
+		}
+	}
+	async function make(id, route, request, signal) {
+		const { data } = await call("POST", `/${await provider(id)}/${route}`, request, signal);
+		const first = data?.data?.[0];
+		if (!first?.b64_json) throw new AiError("server", "The server returned no media.");
+		return {
+			data: first.b64_json,
+			mimeType: first.mime_type ?? "application/octet-stream"
+		};
+	}
+	return {
+		imageModels: (id, signal) => list(id, "image-models", signal),
+		speechModels: (id, signal) => list(id, "speech-models", signal),
+		generateImage: (id, request, signal) => make(id, "images", request, signal),
+		synthesizeSpeech: (id, request, signal) => make(id, "speech", request, signal)
+	};
+}
+/**
+* The backend of a server running the aiserver handler, with subscription sign-ins and server-stored API keys behind
+* the server's proxy. Merge it with createBrowserKeys to offer browser-held keys next to the sign-ins.
+*/
+function createServerBackend(options) {
+	const { base, fetch: doFetch, headers, message, call } = serverClient(options);
+	const listed = (options.providers ?? ORDER).map((p) => typeof p === "string" ? { id: p } : p);
+	const overrides = new Map(listed.map(({ id, ...rest }) => [id, rest]));
+	const logins = /* @__PURE__ */ new Map();
+	const statuses = /* @__PURE__ */ new Map();
 	/** the path segment of a provider of the given kind, listing the connections first when they are unknown */
 	async function provider(id, kind) {
 		if (!statuses.size) await backend.connections();
 		const st = statuses.get(id);
 		if (!st || kind && st.kind !== kind) throw new AiError("bad_request", `Unknown connection ${id}`);
 		return encodeURIComponent(id);
-	}
-	/** a chat error of the server itself gets the vendor shape the harness reads, and sign-in errors become 401 */
-	async function chatError(res) {
-		if (res.ok) return res;
-		const text = await res.text();
-		const e = serverError(text);
-		if (!e || !(e.flat || AUTH_CODES.test(e.code) || e.code.startsWith("oauth_"))) return new Response(text, {
-			status: res.status,
-			headers: res.headers
-		});
-		const status = AUTH_CODES.test(e.code) ? 401 : res.status;
-		return new Response(JSON.stringify({ error: {
-			code: e.code,
-			message: message(e.code, e.message)
-		} }), {
-			status,
-			headers: { "Content-Type": "application/json" }
-		});
 	}
 	const backend = {
 		async connections() {
@@ -4500,24 +5089,14 @@ function createServerBackend(options) {
 				const st = data.providers[id];
 				if (!st) continue;
 				statuses.set(id, st);
-				const { hint: _hint, ...defaults } = DEFAULTS[id];
-				const { hint: _override, ...over } = overrides.get(id) ?? {};
-				const here = st.connected && st.key_match !== false;
-				const c = {
-					...defaults,
-					...over,
-					id,
-					kind: st.kind === "oauth" ? "subscription" : "key",
-					connected: here,
-					account: here ? st.email || st.account_id || void 0 : void 0,
-					enabled: st.enabled
-				};
+				const c = serverConnection(id, st, overrides.get(id));
 				out.push(options.connection ? options.connection(c, st) : c);
 			}
 			return out;
 		},
 		async startLogin(id) {
-			const { data } = await call("POST", `/oauth/${await provider(id, "oauth")}/start`);
+			const p = await provider(id, "oauth");
+			const { data } = await call("POST", `/oauth/${p}/start`);
 			logins.set(id, data.login_id);
 			if (data.flow === "device") return {
 				kind: "device",
@@ -4557,6 +5136,7 @@ function createServerBackend(options) {
 			const { data } = await call("GET", `/${await provider(id)}/models`, void 0, signal);
 			return data.models ?? [];
 		},
+		...mediaRoutes(call, (id) => provider(id)),
 		/** the caller sends through core/sse send, which turns a failed response into an AiError */
 		transport(id) {
 			return async ({ body }, signal) => {
@@ -4569,7 +5149,7 @@ function createServerBackend(options) {
 					}),
 					body: JSON.stringify(body),
 					signal
-				}));
+				}), message);
 			};
 		}
 	};
@@ -5070,6 +5650,7 @@ var vTooltip = {
 function toolLabel(name, t, title) {
 	if (name === "read") return t("tool.read");
 	if (name === "update_plan") return t("tool.plan");
+	if (name === "generate_image") return t("tool.image");
 	if (title) return title;
 	const words = name.replace(/[_-]+/g, " ").replace(/([a-z])([A-Z])/g, "$1 $2").trim().toLowerCase();
 	return words.charAt(0).toUpperCase() + words.slice(1);
@@ -5105,6 +5686,96 @@ function usageText(usage, t, locale) {
 }
 function toolList(names, t, locale, titles = {}) {
 	return new Intl.ListFormat(locale, { type: "conjunction" }).format(names.map((n) => toolLabel(n, t, titles[n])));
+}
+// src/ui/refs.ts
+var OPENERS = /[\s([{'"]/;
+var CLOSERS = /[\s.,;:!?)\]}'"]/;
+/** whether the URI at `at` is a word of its own, not part of a longer URI or word */
+function standsAlone(text, at, length) {
+	const before = text.charAt(at - 1);
+	const after = text.charAt(at + length);
+	return (!before || OPENERS.test(before)) && (!after || CLOSERS.test(after));
+}
+/** Splits `text` into plain text and the resources of `refs` whose URIs stand in it, in text order. */
+function splitRefs(text, refs) {
+	const hits = [];
+	for (const ref of refs) {
+		if (!ref.uri) continue;
+		for (let at = text.indexOf(ref.uri); at >= 0; at = text.indexOf(ref.uri, at + 1)) if (standsAlone(text, at, ref.uri.length)) hits.push({
+			at,
+			ref
+		});
+	}
+	if (!hits.length) return text ? [text] : [];
+	hits.sort((a, b) => a.at - b.at || b.ref.uri.length - a.ref.uri.length);
+	const parts = [];
+	let done = 0;
+	for (const { at, ref } of hits) {
+		if (at < done) continue;
+		if (at > done) parts.push(text.slice(done, at));
+		parts.push(ref);
+		done = at + ref.uri.length;
+	}
+	if (done < text.length) parts.push(text.slice(done));
+	return parts;
+}
+function hasSize(size) {
+	return size !== void 0 && Number.isFinite(size) && size >= 0;
+}
+function sizeLabel(size) {
+	if (size < 1024) return `${size} B`;
+	if (size < 1048576) return `${Number((size / 1024).toFixed(1))} KiB`;
+	return `${Number((size / 1048576).toFixed(1))} MiB`;
+}
+function token(className) {
+	const el = document.createElement("span");
+	el.className = `ai-chip ai-ref ${className}`.trim();
+	el.setAttribute("contenteditable", "false");
+	el.setAttribute("draggable", "false");
+	return el;
+}
+function icon(component) {
+	const holder = document.createElement("span");
+	render(h(component, { "aria-hidden": "true" }), holder);
+	return holder.firstElementChild ?? holder;
+}
+function text(className, value) {
+	const el = document.createElement("span");
+	el.className = className;
+	el.textContent = value;
+	return el;
+}
+/** The atomic token of a reference in the composer. It carries the whole ResourceRef, so undo can attach it again. */
+function refElement(ref) {
+	const el = token("");
+	el.dataset.uri = ref.uri;
+	el.dataset.label = ref.label;
+	if (ref.icon) el.dataset.icon = ref.icon;
+	el.append(icon(chipIcon(ref.icon, ref.uri)), text("ai-truncate", ref.label));
+	if (hasSize(ref.size)) {
+		el.dataset.size = String(ref.size);
+		el.append(text("ai-ref-size", sizeLabel(ref.size)));
+	}
+	return el;
+}
+/** The token of a file that is still being added. It stands in the text and adds nothing to the draft. */
+function pendingElement(name, title) {
+	const el = token("ai-ref-pending");
+	el.dataset.name = name;
+	el.title = title;
+	el.append(text("ai-spinner", ""), text("ai-truncate", name));
+	return el;
+}
+/** The ResourceRef a composer token was made from. */
+function refOf(el) {
+	const { uri, label, icon: name, size } = el.dataset;
+	if (!uri) return null;
+	return {
+		uri,
+		label: label ?? uri,
+		...name ? { icon: name } : {},
+		...size ? { size: Number(size) } : {}
+	};
 }
 // src/ui/approval-diff.ts
 /** the LCS stays bounded; oversized inputs show a replacement summary, never a misleading partial diff */
@@ -5196,8 +5867,8 @@ function approvalDiff(before, after) {
 var _hoisted_1$17 = ["aria-label"];
 var _hoisted_2$15 = { class: "ai-approval-head" };
 var _hoisted_3$14 = { class: "ai-approval-question" };
-var _hoisted_4$13 = { class: "ai-approval-tool ai-truncate" };
-var _hoisted_5$13 = { class: "ai-approval-preview" };
+var _hoisted_4$12 = { class: "ai-approval-tool ai-truncate" };
+var _hoisted_5$12 = { class: "ai-approval-preview" };
 var _hoisted_6$12 = {
 	key: 0,
 	class: "ai-approval-hint"
@@ -5226,7 +5897,7 @@ var _hoisted_12$9 = {
 	class: "ai-approval-diff"
 };
 var _hoisted_13$9 = { class: "ai-approval-hint" };
-var _hoisted_14$9 = {
+var _hoisted_14$8 = {
 	key: 0,
 	class: "ai-approval-hint"
 };
@@ -5236,7 +5907,7 @@ var _hoisted_16$7 = {
 	class: "ai-diff-skip"
 };
 var _hoisted_17$7 = { "aria-hidden": "true" };
-var _hoisted_18$4 = {
+var _hoisted_18$5 = {
 	key: 6,
 	class: "ai-approval-raw"
 };
@@ -5276,9 +5947,9 @@ var AiApproval_default = /* @__PURE__ */ defineComponent({
 				createElementVNode("div", _hoisted_2$15, [
 					(openBlock(), createBlock(resolveDynamicComponent(external.value ? unref(ShieldAlert) : unref(ShieldQuestion)), { class: "ai-approval-icon" })),
 					createElementVNode("span", _hoisted_3$14, toDisplayString(external.value ? unref(t)("approval.confirm") : unref(t)("approval.ask")), 1),
-					createElementVNode("span", _hoisted_4$13, toDisplayString(label.value), 1)
+					createElementVNode("span", _hoisted_4$12, toDisplayString(label.value), 1)
 				]),
-				createElementVNode("div", _hoisted_5$13, [
+				createElementVNode("div", _hoisted_5$12, [
 					preview.value?.categoryHint ? (openBlock(), createElementBlock("p", _hoisted_6$12, toDisplayString(preview.value.categoryHint), 1)) : createCommentVNode("", true),
 					preview.value?.summary ? (openBlock(), createElementBlock("p", _hoisted_7$11, toDisplayString(preview.value.summary), 1)) : createCommentVNode("", true),
 					__props.approval.previewLoading ? (openBlock(), createElementBlock("p", _hoisted_8$11, toDisplayString(unref(t)("approval.previewLoading")), 1)) : createCommentVNode("", true),
@@ -5291,7 +5962,7 @@ var AiApproval_default = /* @__PURE__ */ defineComponent({
 							added: diff.value.added,
 							removed: diff.value.removed
 						})), 1),
-						diff.value.rows.length ? (openBlock(), createElementBlock("p", _hoisted_14$9, "− " + toDisplayString(unref(t)("approval.before")) + " / + " + toDisplayString(unref(t)("approval.after")), 1)) : createCommentVNode("", true),
+						diff.value.rows.length ? (openBlock(), createElementBlock("p", _hoisted_14$8, "− " + toDisplayString(unref(t)("approval.before")) + " / + " + toDisplayString(unref(t)("approval.after")), 1)) : createCommentVNode("", true),
 						diff.value.rows.length ? (openBlock(), createElementBlock("pre", {
 							key: 1,
 							tabindex: "0",
@@ -5303,7 +5974,7 @@ var AiApproval_default = /* @__PURE__ */ defineComponent({
 							}, [createElementVNode("span", _hoisted_17$7, toDisplayString(row.type === "add" ? "+ " : row.type === "del" ? "− " : "  "), 1), createTextVNode(toDisplayString(row.text), 1)], 2))], 64);
 						}), 128))], 8, _hoisted_15$7)) : createCommentVNode("", true)
 					])) : createCommentVNode("", true),
-					rows.value.length && preview.value ? (openBlock(), createElementBlock("details", _hoisted_18$4, [createElementVNode("summary", null, toDisplayString(unref(t)("approval.details")), 1), createElementVNode("dl", _hoisted_19$3, [(openBlock(true), createElementBlock(Fragment, null, renderList(rows.value, (row) => {
+					rows.value.length && preview.value ? (openBlock(), createElementBlock("details", _hoisted_18$5, [createElementVNode("summary", null, toDisplayString(unref(t)("approval.details")), 1), createElementVNode("dl", _hoisted_19$3, [(openBlock(true), createElementBlock(Fragment, null, renderList(rows.value, (row) => {
 						return openBlock(), createElementBlock(Fragment, { key: row.key }, [createElementVNode("dt", null, toDisplayString(row.key), 1), createElementVNode("dd", { class: normalizeClass({ "ai-long": row.long }) }, toDisplayString(row.value), 3)], 64);
 					}), 128))])])) : rows.value.length ? (openBlock(), createElementBlock("dl", _hoisted_20$3, [(openBlock(true), createElementBlock(Fragment, null, renderList(rows.value, (row) => {
 						return openBlock(), createElementBlock(Fragment, { key: row.key }, [createElementVNode("dt", null, toDisplayString(row.key), 1), createElementVNode("dd", { class: normalizeClass({ "ai-long": row.long }) }, toDisplayString(row.value), 3)], 64);
@@ -5333,72 +6004,8 @@ var AiApproval_default = /* @__PURE__ */ defineComponent({
 		};
 	}
 });
-// src/components/AiChips.vue?vue&type=script&setup=true&lang.ts
-var _hoisted_1$16 = ["onClick"];
-var _hoisted_2$14 = { class: "ai-truncate" };
-var _hoisted_3$13 = {
-	key: 0,
-	class: "ai-chip-size"
-};
-var _hoisted_4$12 = ["onClick"];
-var _hoisted_5$12 = ["aria-label"];
-var COLLAPSED = 3;
-// src/components/AiChips.vue
-var AiChips_default = /* @__PURE__ */ defineComponent({
-	__name: "AiChips",
-	props: {
-		items: {},
-		t: { type: Function },
-		removable: { type: Boolean }
-	},
-	emits: ["open", "remove"],
-	setup(__props, { emit: __emit }) {
-		const props = __props;
-		const emit = __emit;
-		const expanded = ref(false);
-		/** one hidden chip is shown instead of a "+1" button that would save nothing */
-		const shown = computed(() => expanded.value || props.items.length <= 4 ? props.items : props.items.slice(0, COLLAPSED));
-		const hidden = computed(() => props.items.length - shown.value.length);
-		function sizeLabel(size) {
-			if (size < 1024) return `${size} B`;
-			if (size < 1048576) return `${Number((size / 1024).toFixed(1))} KiB`;
-			return `${Number((size / 1048576).toFixed(1))} MiB`;
-		}
-		return (_ctx, _cache) => {
-			return openBlock(), createElementBlock(Fragment, null, [(openBlock(true), createElementBlock(Fragment, null, renderList(shown.value, (c) => {
-				return openBlock(), createElementBlock("span", {
-					key: c.uri,
-					class: "ai-chip"
-				}, [withDirectives((openBlock(), createElementBlock("button", {
-					type: "button",
-					class: "ai-chip-open",
-					onClick: ($event) => emit("open", c)
-				}, [
-					(openBlock(), createBlock(resolveDynamicComponent(unref(chipIcon)(c.icon, c.uri)))),
-					createElementVNode("span", _hoisted_2$14, toDisplayString(c.label), 1),
-					c.size !== void 0 && Number.isFinite(c.size) && c.size >= 0 ? (openBlock(), createElementBlock("span", _hoisted_3$13, toDisplayString(sizeLabel(c.size)), 1)) : createCommentVNode("", true)
-				], 8, _hoisted_1$16)), [[unref(vTooltip), c.uri]]), __props.removable ? withDirectives((openBlock(), createElementBlock("button", {
-					key: 0,
-					type: "button",
-					onClick: ($event) => emit("remove", c)
-				}, [createVNode(unref(X))], 8, _hoisted_4$12)), [[unref(vTooltip), __props.t("remove")]]) : createCommentVNode("", true)]);
-			}), 128)), hidden.value > 0 ? withDirectives((openBlock(), createElementBlock("button", {
-				key: 0,
-				type: "button",
-				class: "ai-chip ai-chip-more",
-				"aria-label": __props.t("moreChipsLabel", { count: hidden.value }),
-				onClick: _cache[0] || (_cache[0] = ($event) => expanded.value = true)
-			}, [createTextVNode(toDisplayString(__props.t("moreChips", { count: hidden.value })), 1)], 8, _hoisted_5$12)), [[unref(vTooltip), __props.items.slice(COLLAPSED).map((r) => r.label).join(", ")]]) : expanded.value && __props.items.length > 4 ? (openBlock(), createElementBlock("button", {
-				key: 1,
-				type: "button",
-				class: "ai-chip ai-chip-more",
-				onClick: _cache[1] || (_cache[1] = ($event) => expanded.value = false)
-			}, toDisplayString(__props.t("fewerChips")), 1)) : createCommentVNode("", true)], 64);
-		};
-	}
-});
 // src/components/AiMarkdown.vue?vue&type=script&setup=true&lang.ts
-var _hoisted_1$15 = ["innerHTML"];
+var _hoisted_1$16 = ["innerHTML"];
 var COPY_ICON = "<svg viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"2\" stroke-linecap=\"round\" stroke-linejoin=\"round\" aria-hidden=\"true\"><rect width=\"14\" height=\"14\" x=\"8\" y=\"8\" rx=\"2\" ry=\"2\"/><path d=\"M4 16c-1.1 0-2-.9-2-2V4c0-1.1.9-2 2-2h10c1.1 0 2 .9 2 2\"/></svg>";
 var CHECK_ICON = "<svg viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"2\" stroke-linecap=\"round\" stroke-linejoin=\"round\" aria-hidden=\"true\"><path d=\"M20 6 9 17l-5-5\"/></svg>";
 // src/components/AiMarkdown.vue
@@ -5504,7 +6111,31 @@ var AiMarkdown_default = /* @__PURE__ */ defineComponent({
 				class: normalizeClass(["ai-md", { "ai-streaming": __props.streaming }]),
 				onClick,
 				innerHTML: html.value
-			}, null, 10, _hoisted_1$15);
+			}, null, 10, _hoisted_1$16);
+		};
+	}
+});
+// src/components/AiRef.vue?vue&type=script&setup=true&lang.ts
+var _hoisted_1$15 = {
+	type: "button",
+	class: "ai-chip ai-ref"
+};
+var _hoisted_2$14 = { class: "ai-truncate" };
+var _hoisted_3$13 = {
+	key: 0,
+	class: "ai-ref-size"
+};
+// src/components/AiRef.vue
+var AiRef_default = /* @__PURE__ */ defineComponent({
+	__name: "AiRef",
+	props: { item: {} },
+	setup(__props) {
+		return (_ctx, _cache) => {
+			return withDirectives((openBlock(), createElementBlock("button", _hoisted_1$15, [
+				(openBlock(), createBlock(resolveDynamicComponent(unref(chipIcon)(__props.item.icon, __props.item.uri)), { "aria-hidden": "true" })),
+				createElementVNode("span", _hoisted_2$14, toDisplayString(__props.item.label), 1),
+				unref(hasSize)(__props.item.size) ? (openBlock(), createElementBlock("span", _hoisted_3$13, toDisplayString(unref(sizeLabel)(__props.item.size)), 1)) : createCommentVNode("", true)
+			])), [[unref(vTooltip), __props.item.uri]]);
 		};
 	}
 });
@@ -5580,22 +6211,23 @@ var _hoisted_8$10 = {
 };
 var _hoisted_9$10 = ["onClick"];
 var _hoisted_10$9 = { class: "ai-truncate" };
-var _hoisted_11$9 = ["src"];
-var _hoisted_12$8 = {
+var _hoisted_11$9 = ["aria-label", "onClick"];
+var _hoisted_12$8 = ["src"];
+var _hoisted_13$8 = {
 	key: 3,
 	class: "ai-tool-body"
 };
-var _hoisted_13$8 = {
+var _hoisted_14$7 = {
 	key: 0,
 	class: "ai-tool-section"
 };
-var _hoisted_14$8 = { class: "ai-tool-section-title" };
-var _hoisted_15$6 = { class: "ai-args" };
-var _hoisted_16$6 = {
+var _hoisted_15$6 = { class: "ai-tool-section-title" };
+var _hoisted_16$6 = { class: "ai-args" };
+var _hoisted_17$6 = {
 	key: 1,
 	class: "ai-tool-section"
 };
-var _hoisted_17$6 = { class: "ai-tool-section-title" };
+var _hoisted_18$4 = { class: "ai-tool-section-title" };
 var PREVIEW_CHARS = 120;
 // src/components/AiToolCard.vue
 var AiToolCard_default = /* @__PURE__ */ defineComponent({
@@ -5631,14 +6263,18 @@ var AiToolCard_default = /* @__PURE__ */ defineComponent({
 				return text;
 			}
 		});
-		const urls = ref([]);
+		const images = ref([]);
 		let created = [];
+		const generated = computed(() => props.entry.name === IMAGE_TOOL);
 		watch(() => props.entry.images?.map((i) => `${i.uri}#${i.page ?? ""}`).join(",") ?? "", async () => {
-			const images = props.entry.images ?? [];
-			const loaded = await Promise.all(images.map((ref) => props.ai.imageUrl(ref).catch(() => "")));
+			const refs = props.entry.images ?? [];
+			const loaded = await Promise.all(refs.map((ref) => props.ai.imageUrl(ref).catch(() => "")));
 			for (const u of created) if (u.startsWith("blob:")) URL.revokeObjectURL(u);
 			created = loaded;
-			urls.value = loaded.filter(Boolean);
+			images.value = refs.flatMap((ref, i) => loaded[i] ? [{
+				ref,
+				src: loaded[i]
+			}] : []);
 		}, { immediate: true });
 		onBeforeUnmount(() => {
 			for (const u of created) if (u.startsWith("blob:")) URL.revokeObjectURL(u);
@@ -5663,25 +6299,30 @@ var AiToolCard_default = /* @__PURE__ */ defineComponent({
 					createVNode(unref(ChevronRight), { class: normalizeClass(["ai-chevron", { "ai-open": open.value }]) }, null, 8, ["class"])
 				], 8, _hoisted_1$13),
 				firstError.value && !open.value ? (openBlock(), createElementBlock("div", _hoisted_6$11, toDisplayString(firstError.value), 1)) : preview.value && !open.value ? (openBlock(), createElementBlock("div", _hoisted_7$10, toDisplayString(preview.value), 1)) : createCommentVNode("", true),
-				__props.entry.links?.length || urls.value.length ? (openBlock(), createElementBlock("div", _hoisted_8$10, [(openBlock(true), createElementBlock(Fragment, null, renderList(__props.entry.links, (link) => {
+				__props.entry.links?.length || images.value.length ? (openBlock(), createElementBlock("div", _hoisted_8$10, [(openBlock(true), createElementBlock(Fragment, null, renderList(__props.entry.links, (link) => {
 					return withDirectives((openBlock(), createElementBlock("button", {
 						key: link.uri,
 						type: "button",
 						class: "ai-chip",
 						onClick: ($event) => __props.ai.openResource(link.uri)
 					}, [(openBlock(), createBlock(resolveDynamicComponent(unref(chipIcon)(void 0, link.uri)))), createElementVNode("span", _hoisted_10$9, toDisplayString(link.title || link.name || link.uri), 1)], 8, _hoisted_9$10)), [[unref(vTooltip), link.uri]]);
-				}), 128)), (openBlock(true), createElementBlock(Fragment, null, renderList(urls.value, (src, i) => {
-					return openBlock(), createElementBlock("img", {
-						key: i,
-						src,
-						class: "ai-tool-image",
+				}), 128)), (openBlock(true), createElementBlock(Fragment, null, renderList(images.value, (image) => {
+					return withDirectives((openBlock(), createElementBlock("button", {
+						key: image.src,
+						type: "button",
+						class: "ai-tool-image-open",
+						"aria-label": unref(t)("tool.openImage"),
+						onClick: ($event) => __props.ai.openResource(image.ref.uri)
+					}, [createElementVNode("img", {
+						src: image.src,
+						class: normalizeClass(["ai-tool-image", { "ai-tool-image-large": generated.value }]),
 						alt: "",
 						loading: "lazy"
-					}, null, 8, _hoisted_11$9);
+					}, null, 10, _hoisted_12$8)], 8, _hoisted_11$9)), [[unref(vTooltip), unref(t)("tool.openImage")]]);
 				}), 128))])) : createCommentVNode("", true),
-				open.value ? (openBlock(), createElementBlock("div", _hoisted_12$8, [rows.value.length ? (openBlock(), createElementBlock("div", _hoisted_13$8, [createElementVNode("div", _hoisted_14$8, toDisplayString(unref(t)("tool.arguments")), 1), createElementVNode("dl", _hoisted_15$6, [(openBlock(true), createElementBlock(Fragment, null, renderList(rows.value, (row) => {
+				open.value ? (openBlock(), createElementBlock("div", _hoisted_13$8, [rows.value.length ? (openBlock(), createElementBlock("div", _hoisted_14$7, [createElementVNode("div", _hoisted_15$6, toDisplayString(unref(t)("tool.arguments")), 1), createElementVNode("dl", _hoisted_16$6, [(openBlock(true), createElementBlock(Fragment, null, renderList(rows.value, (row) => {
 					return openBlock(), createElementBlock(Fragment, { key: row.key }, [createElementVNode("dt", null, toDisplayString(row.key), 1), createElementVNode("dd", { class: normalizeClass({ "ai-long": row.long }) }, toDisplayString(row.value), 3)], 64);
-				}), 128))])])) : createCommentVNode("", true), __props.entry.content ? (openBlock(), createElementBlock("div", _hoisted_16$6, [createElementVNode("div", _hoisted_17$6, toDisplayString(unref(t)("tool.result")), 1), createElementVNode("pre", { class: normalizeClass(["ai-tool-result", { "ai-danger-fg": __props.entry.isError }]) }, toDisplayString(result.value), 3)])) : createCommentVNode("", true)])) : createCommentVNode("", true)
+				}), 128))])])) : createCommentVNode("", true), __props.entry.content ? (openBlock(), createElementBlock("div", _hoisted_17$6, [createElementVNode("div", _hoisted_18$4, toDisplayString(unref(t)("tool.result")), 1), createElementVNode("pre", { class: normalizeClass(["ai-tool-result", { "ai-danger-fg": __props.entry.isError }]) }, toDisplayString(result.value), 3)])) : createCommentVNode("", true)])) : createCommentVNode("", true)
 			], 2);
 		};
 	}
@@ -5716,40 +6357,36 @@ var _hoisted_9$9 = {
 };
 var _hoisted_10$8 = { class: "ai-bubble" };
 var _hoisted_11$8 = {
-	key: 0,
-	class: "ai-user-chips"
-};
-var _hoisted_12$7 = {
 	key: 1,
 	class: "ai-assistant"
 };
-var _hoisted_13$7 = ["title"];
-var _hoisted_14$7 = {
+var _hoisted_12$7 = ["title"];
+var _hoisted_13$7 = {
 	key: 2,
 	class: "ai-reminder"
 };
-var _hoisted_15$5 = { key: 3 };
-var _hoisted_16$5 = { key: 4 };
-var _hoisted_17$5 = {
+var _hoisted_14$6 = { key: 3 };
+var _hoisted_15$5 = { key: 4 };
+var _hoisted_16$5 = {
 	key: 4,
 	class: "ai-activity",
 	role: "status"
 };
-var _hoisted_18$3 = { class: "ai-truncate" };
-var _hoisted_19$2 = {
+var _hoisted_17$5 = { class: "ai-truncate" };
+var _hoisted_18$3 = {
 	key: 5,
 	class: "ai-error",
 	role: "alert"
 };
-var _hoisted_20$2 = {
+var _hoisted_19$2 = {
 	key: 0,
 	class: "ai-error-text"
 };
-var _hoisted_21$1 = {
+var _hoisted_20$2 = {
 	key: 1,
 	class: "ai-error-text"
 };
-var _hoisted_22$1 = {
+var _hoisted_21$1 = {
 	key: 0,
 	class: "ai-error-headline"
 };
@@ -5777,6 +6414,17 @@ var AiChatLog_default = /* @__PURE__ */ defineComponent({
 		});
 		function visible(e) {
 			return e.role !== "assistant" || !!e.content || !!e.reasoning;
+		}
+		/** The message with its resources as tokens where their URIs stand. Resources missing from the text follow on a line of their own. */
+		function messageParts(e) {
+			const resources = e.resources ?? [];
+			const parts = splitRefs(e.content, resources);
+			const rest = resources.filter((r) => !parts.includes(r));
+			return rest.length ? [
+				...parts,
+				"\n",
+				...rest.flatMap((r, i) => i ? [" ", r] : [r])
+			] : parts;
 		}
 		const HEADLINES = /* @__PURE__ */ new Set([
 			"auth",
@@ -5827,7 +6475,7 @@ var AiChatLog_default = /* @__PURE__ */ defineComponent({
 				"aria-live": "polite",
 				onScrollPassive: onScroll
 			}, [
-				!unref(state).connectionsLoaded ? (openBlock(), createElementBlock("div", _hoisted_1$12, [..._cache[5] || (_cache[5] = [createElementVNode("span", { class: "ai-spinner" }, null, -1)])])) : !unref(ai).ready && !unref(state).entries.length ? (openBlock(), createElementBlock("div", _hoisted_2$11, [
+				!unref(state).connectionsLoaded ? (openBlock(), createElementBlock("div", _hoisted_1$12, [..._cache[4] || (_cache[4] = [createElementVNode("span", { class: "ai-spinner" }, null, -1)])])) : !unref(ai).ready && !unref(state).entries.length ? (openBlock(), createElementBlock("div", _hoisted_2$11, [
 					createElementVNode("div", _hoisted_3$10, [createVNode(unref(Sparkles))]),
 					createElementVNode("p", null, toDisplayString(unref(state).connectionsError || unref(t)("notConnected")), 1),
 					unref(ai).options.openSettings ? (openBlock(), createElementBlock("button", {
@@ -5848,11 +6496,13 @@ var AiChatLog_default = /* @__PURE__ */ defineComponent({
 						}, toDisplayString(s.label), 9, _hoisted_7$9);
 					}), 128))])) : createCommentVNode("", true)
 				])])) : (openBlock(), createElementBlock("ol", _hoisted_8$9, [(openBlock(true), createElementBlock(Fragment, null, renderList(unref(state).entries, (e) => {
-					return openBlock(), createElementBlock(Fragment, { key: e.id }, [e.role === "user" ? (openBlock(), createElementBlock("li", _hoisted_9$9, [createElementVNode("div", _hoisted_10$8, toDisplayString(e.content), 1), e.resources?.length ? (openBlock(), createElementBlock("div", _hoisted_11$8, [createVNode(AiChips_default, {
-						items: e.resources,
-						t: unref(t),
-						onOpen: _cache[1] || (_cache[1] = (r) => unref(ai).openResource(r.uri))
-					}, null, 8, ["items", "t"])])) : createCommentVNode("", true)])) : e.role === "assistant" && visible(e) ? (openBlock(), createElementBlock("li", _hoisted_12$7, [
+					return openBlock(), createElementBlock(Fragment, { key: e.id }, [e.role === "user" ? (openBlock(), createElementBlock("li", _hoisted_9$9, [createElementVNode("div", _hoisted_10$8, [(openBlock(true), createElementBlock(Fragment, null, renderList(messageParts(e), (part, i) => {
+						return openBlock(), createElementBlock(Fragment, { key: i }, [typeof part === "string" ? (openBlock(), createElementBlock(Fragment, { key: 0 }, [createTextVNode(toDisplayString(part), 1)], 64)) : (openBlock(), createBlock(AiRef_default, {
+							key: 1,
+							item: part,
+							onClick: ($event) => unref(ai).openResource(part.uri)
+						}, null, 8, ["item", "onClick"]))], 64);
+					}), 128))])])) : e.role === "assistant" && visible(e) ? (openBlock(), createElementBlock("li", _hoisted_11$8, [
 						e.reasoning ? (openBlock(), createBlock(AiReasoning_default, {
 							key: 0,
 							text: e.reasoning,
@@ -5881,50 +6531,241 @@ var AiChatLog_default = /* @__PURE__ */ defineComponent({
 							title: unref(t)("usageHint")
 						}, [(openBlock(true), createElementBlock(Fragment, null, renderList(unref(usageParts)(e.usage, unref(t), unref(ai).locale()), (part, i) => {
 							return openBlock(), createElementBlock("span", { key: i }, toDisplayString(part), 1);
-						}), 128))], 8, _hoisted_13$7)) : createCommentVNode("", true)
-					])) : e.role === "reminder" ? (openBlock(), createElementBlock("li", _hoisted_14$7, toDisplayString(unref(t)("reminder")), 1)) : e.role === "tool" && unref(state).approval && e.status === "awaiting" && unref(state).approval.toolCallId === e.toolCallId ? (openBlock(), createElementBlock("li", _hoisted_15$5, [createVNode(AiApproval_default, {
+						}), 128))], 8, _hoisted_12$7)) : createCommentVNode("", true)
+					])) : e.role === "reminder" ? (openBlock(), createElementBlock("li", _hoisted_13$7, toDisplayString(unref(t)("reminder")), 1)) : e.role === "tool" && unref(state).approval && e.status === "awaiting" && unref(state).approval.toolCallId === e.toolCallId ? (openBlock(), createElementBlock("li", _hoisted_14$6, [createVNode(AiApproval_default, {
 						approval: unref(state).approval,
 						ai: unref(ai)
-					}, null, 8, ["approval", "ai"])])) : e.role === "tool" ? (openBlock(), createElementBlock("li", _hoisted_16$5, [createVNode(AiToolCard_default, {
+					}, null, 8, ["approval", "ai"])])) : e.role === "tool" ? (openBlock(), createElementBlock("li", _hoisted_15$5, [createVNode(AiToolCard_default, {
 						entry: e,
 						ai: unref(ai)
 					}, null, 8, ["entry", "ai"])])) : createCommentVNode("", true)], 64);
 				}), 128))])),
-				unref(state).running && unref(state).activity.kind && !streamingVisible.value && !unref(state).approval ? (openBlock(), createElementBlock("div", _hoisted_17$5, [_cache[6] || (_cache[6] = createElementVNode("span", {
+				unref(state).running && unref(state).activity.kind && !streamingVisible.value && !unref(state).approval ? (openBlock(), createElementBlock("div", _hoisted_16$5, [_cache[5] || (_cache[5] = createElementVNode("span", {
 					class: "ai-pulse",
 					"aria-hidden": "true"
-				}, null, -1)), createElementVNode("span", _hoisted_18$3, toDisplayString(activityText.value), 1)])) : createCommentVNode("", true),
-				unref(state).error ? (openBlock(), createElementBlock("div", _hoisted_19$2, [
+				}, null, -1)), createElementVNode("span", _hoisted_17$5, toDisplayString(activityText.value), 1)])) : createCommentVNode("", true),
+				unref(state).error ? (openBlock(), createElementBlock("div", _hoisted_18$3, [
 					createVNode(unref(AlertCircle), { class: "ai-error-icon" }),
-					unref(state).error.failures?.length ? (openBlock(), createElementBlock("span", _hoisted_20$2, [(openBlock(true), createElementBlock(Fragment, null, renderList(unref(state).error.failures, (f) => {
+					unref(state).error.failures?.length ? (openBlock(), createElementBlock("span", _hoisted_19$2, [(openBlock(true), createElementBlock(Fragment, null, renderList(unref(state).error.failures, (f) => {
 						return withDirectives((openBlock(), createElementBlock("span", {
 							key: f.id,
 							class: "ai-failure",
 							tabindex: "0"
 						}, [createTextVNode(toDisplayString(unref(t)("errors.tools", { name: f.name })), 1)])), [[unref(vTooltip), f.error]]);
-					}), 128))])) : (openBlock(), createElementBlock("span", _hoisted_21$1, [errorHeadline.value ? (openBlock(), createElementBlock("strong", _hoisted_22$1, toDisplayString(errorHeadline.value), 1)) : createCommentVNode("", true), createTextVNode(" " + toDisplayString(unref(state).error.message), 1)])),
+					}), 128))])) : (openBlock(), createElementBlock("span", _hoisted_20$2, [errorHeadline.value ? (openBlock(), createElementBlock("strong", _hoisted_21$1, toDisplayString(errorHeadline.value), 1)) : createCommentVNode("", true), createTextVNode(" " + toDisplayString(unref(state).error.message), 1)])),
 					unref(state).error.kind === "auth" && unref(ai).options.openSettings ? withDirectives((openBlock(), createElementBlock("button", {
 						key: 2,
 						type: "button",
 						class: "ai-icon-btn ai-sm",
-						onClick: _cache[2] || (_cache[2] = ($event) => unref(ai).options.openSettings())
+						onClick: _cache[1] || (_cache[1] = ($event) => unref(ai).options.openSettings())
 					}, [createVNode(unref(Settings))])), [[unref(vTooltip), unref(t)("settings")]]) : createCommentVNode("", true),
 					!unref(state).running && unref(state).error.kind !== "tools" && unref(state).entries.length ? withDirectives((openBlock(), createElementBlock("button", {
 						key: 3,
 						type: "button",
 						class: "ai-icon-btn ai-sm",
-						onClick: _cache[3] || (_cache[3] = ($event) => unref(ai).retry())
+						onClick: _cache[2] || (_cache[2] = ($event) => unref(ai).retry())
 					}, [createVNode(unref(RotateCcw))])), [[unref(vTooltip), unref(t)("retry")]]) : createCommentVNode("", true),
 					withDirectives((openBlock(), createElementBlock("button", {
 						type: "button",
 						class: "ai-icon-btn ai-sm",
-						onClick: _cache[4] || (_cache[4] = ($event) => unref(ai).dismissError())
+						onClick: _cache[3] || (_cache[3] = ($event) => unref(ai).dismissError())
 					}, [createVNode(unref(X))])), [[unref(vTooltip), unref(t)("dismiss")]])
 				])) : createCommentVNode("", true)
 			], 544);
 		};
 	}
 });
+// src/ui/editor.ts
+/** DOM helpers of the composer's editable field, where references are atomic tokens among plain text. */
+var BLOCKS = {
+	DIV: true,
+	P: true,
+	LI: true
+};
+function isToken(node) {
+	return node instanceof HTMLElement && node.classList.contains("ai-ref");
+}
+function tokens(root) {
+	return [...root.querySelectorAll(".ai-ref[data-uri]")];
+}
+function pendingTokens(root) {
+	return [...root.querySelectorAll(".ai-ref-pending")];
+}
+function emptyText(node) {
+	return node?.nodeType === Node.TEXT_NODE && !node.nodeValue;
+}
+/** whether a line break ends its block, where browsers keep it only so the empty last line shows */
+function closingBreak(node) {
+	let next = node.nextSibling;
+	while (emptyText(next)) next = next?.nextSibling ?? null;
+	return next === null;
+}
+/** The draft of the field. Text stays as typed and each reference becomes its URI. Files still being added add nothing. */
+function serialize(root) {
+	let out = "";
+	const walk = (parent) => {
+		for (const node of parent.childNodes) if (node.nodeType === Node.TEXT_NODE) out += node.nodeValue ?? "";
+		else if (isToken(node)) out += node.dataset.uri ?? "";
+		else if (node.nodeName === "BR") out += closingBreak(node) ? "" : "\n";
+		else if (node instanceof HTMLElement) {
+			if (BLOCKS[node.nodeName] && out && !out.endsWith("\n")) out += "\n";
+			walk(node);
+		}
+	};
+	walk(root);
+	return out.replaceAll("\xA0", " ");
+}
+/** Replaces the field's content with `parts`, text and tokens in order. */
+function fill(root, parts) {
+	const nodes = parts.map((p) => typeof p === "string" ? document.createTextNode(p) : p);
+	const last = parts.at(-1);
+	if (typeof last === "string" && last.endsWith("\n")) nodes.push(document.createElement("br"));
+	root.replaceChildren(...nodes);
+}
+/** The selection when it lies in `root`. */
+function rangeIn(root) {
+	const selection = document.getSelection();
+	if (!selection?.rangeCount) return null;
+	const range = selection.getRangeAt(0);
+	return root.contains(range.startContainer) && root.contains(range.endContainer) ? range : null;
+}
+/** A caret at the end of the field, before a closing line break. */
+function endRange(root) {
+	const range = document.createRange();
+	const last = root.lastChild;
+	if (last?.nodeName === "BR") range.setStartBefore(last);
+	else range.setStart(root, root.childNodes.length);
+	range.collapse(true);
+	return range;
+}
+function select(range) {
+	const selection = document.getSelection();
+	selection?.removeAllRanges();
+	selection?.addRange(range);
+}
+function caretAfter(node) {
+	const range = document.createRange();
+	range.setStartAfter(node);
+	range.collapse(true);
+	return range;
+}
+/** The node next to a collapsed caret, skipping empty text, or null when text is there. */
+function besideCaret(range, backwards) {
+	const { startContainer: container, startOffset: offset } = range;
+	let node;
+	if (container.nodeType === Node.TEXT_NODE) {
+		const length = container.nodeValue?.length ?? 0;
+		if (backwards ? offset > 0 : offset < length) return null;
+		node = backwards ? container.previousSibling : container.nextSibling;
+	} else node = container.childNodes[backwards ? offset - 1 : offset] ?? null;
+	while (emptyText(node)) node = (backwards ? node?.previousSibling : node?.nextSibling) ?? null;
+	return node;
+}
+/** The character next to the caret: "" at an edge of the field, "\n" at a line break, "\ufffc" at a token. */
+function charBeside(range, backwards) {
+	const { startContainer: container, startOffset: offset } = range;
+	if (container.nodeType === Node.TEXT_NODE) {
+		const text = container.nodeValue ?? "";
+		const char = backwards ? text.charAt(offset - 1) : text.charAt(offset);
+		if (char) return char;
+	}
+	const node = besideCaret(range, backwards);
+	if (!node) return "";
+	if (node.nodeType === Node.TEXT_NODE) {
+		const text = node.nodeValue ?? "";
+		return backwards ? text.charAt(text.length - 1) : text.charAt(0);
+	}
+	return isToken(node) ? "￼" : "\n";
+}
+/** the text nodes that run back from the caret to the previous token or line break, with the length used of each */
+function runBefore(range) {
+	const { startContainer: container, startOffset: offset } = range;
+	const run = [];
+	let node;
+	if (container.nodeType === Node.TEXT_NODE) {
+		run.push({
+			node: container,
+			end: offset
+		});
+		node = container.previousSibling;
+	} else node = container.childNodes[offset - 1] ?? null;
+	for (; node?.nodeType === Node.TEXT_NODE; node = node.previousSibling) run.push({
+		node,
+		end: node.nodeValue?.length ?? 0
+	});
+	return run;
+}
+/** The text typed right before the caret. A token before it shows as "\ufffc", so a word after it starts no mention. */
+function textBefore(range) {
+	const run = runBefore(range);
+	const text = run.map(({ node, end }) => (node.nodeValue ?? "").slice(0, end)).reverse().join("");
+	const first = run.at(-1)?.node ?? null;
+	return isToken(first ? first.previousSibling : range.startContainer.childNodes[range.startOffset - 1]) ? `\ufffc${text}` : text;
+}
+/** The range of the `count` characters right before the caret, within the text run. */
+function rangeBack(range, count) {
+	const out = document.createRange();
+	out.setStart(range.startContainer, range.startOffset);
+	out.collapse(true);
+	let left = count;
+	for (const { node, end } of runBefore(range)) {
+		out.setStart(node, Math.max(0, end - left));
+		left -= end;
+		if (left <= 0) break;
+	}
+	return out;
+}
+/** Runs an editing command on `range`, so the browser can undo it. False where browsers lack the command. */
+function command(range, name, value) {
+	if (typeof document.execCommand !== "function") return false;
+	select(range);
+	return document.execCommand(name, false, value);
+}
+/** Puts `nodes` in place of `range`. With `caret`, the caret follows them. */
+function insertNodes(range, nodes, caret) {
+	range.deleteContents();
+	const fragment = document.createDocumentFragment();
+	fragment.append(...nodes);
+	const last = nodes.at(-1);
+	range.insertNode(fragment);
+	if (caret && last) select(caretAfter(last));
+}
+/** Types `text` over `range`, undoable where the browser supports it, and leaves the caret after it. */
+function insertText(range, text) {
+	if (!command(range, "insertText", text)) insertNodes(range, [document.createTextNode(text)], true);
+}
+/** Deletes `range` the way the user would, so the browser can undo it. */
+function deleteRange(range) {
+	if (command(range, "delete")) return;
+	range.deleteContents();
+	range.collapse(true);
+	select(range);
+}
+/** Removes a token the app or a send took away, with the space typed after it. */
+function dropToken(el) {
+	const before = el.previousSibling;
+	const after = el.nextSibling;
+	if ((!before || before.nodeName === "BR" || before.nodeType === Node.TEXT_NODE && /(?:^|\s)$/.test(before.nodeValue ?? "")) && after?.nodeType === Node.TEXT_NODE && after.nodeValue?.startsWith(" ")) after.deleteData(0, 1);
+	el.remove();
+}
+/** Puts token `next` in place of token `el`. A caret right after `el` ends up after `next`, where the DOM would put it before. */
+function replaceToken(el, next) {
+	const root = el.parentElement;
+	const caret = root && rangeIn(root);
+	const follows = !!caret?.collapsed && besideCaret(caret, true) === el;
+	el.replaceWith(next);
+	if (follows) select(caretAfter(next));
+}
+/** The caret at a viewport point, for drops. */
+function rangeAtPoint(root, x, y) {
+	const position = document.caretPositionFromPoint?.(x, y);
+	let range = null;
+	if (position) {
+		range = document.createRange();
+		range.setStart(position.offsetNode, position.offset);
+	} else range = document.caretRangeFromPoint?.(x, y) ?? null;
+	return range && root.contains(range.startContainer) ? range : null;
+}
 // src/components/AiPlan.vue?vue&type=script&setup=true&lang.ts
 var _hoisted_1$11 = { class: "ai-plan" };
 var _hoisted_2$10 = ["aria-expanded"];
@@ -6324,32 +7165,30 @@ var _hoisted_3$7 = {
 };
 var _hoisted_4$7 = {
 	key: 1,
-	class: "ai-chips"
-};
-var _hoisted_5$7 = { class: "ai-truncate" };
-var _hoisted_6$7 = {
-	key: 2,
 	class: "ai-attach-error"
 };
-var _hoisted_7$7 = {
-	key: 3,
+var _hoisted_5$7 = {
+	key: 2,
 	class: "ai-paste-notice",
 	role: "status"
 };
-var _hoisted_8$7 = [
-	"placeholder",
+var _hoisted_6$7 = [
 	"aria-label",
-	"disabled"
+	"aria-placeholder",
+	"aria-disabled",
+	"data-placeholder",
+	"contenteditable"
 ];
-var _hoisted_9$7 = { class: "ai-input-row" };
-var _hoisted_10$7 = ["disabled"];
-var _hoisted_11$7 = ["aria-pressed", "disabled"];
-var _hoisted_12$6 = {
+var _hoisted_7$7 = { class: "ai-input-row" };
+var _hoisted_8$7 = ["disabled"];
+var _hoisted_9$7 = ["aria-pressed", "disabled"];
+var _hoisted_10$7 = ["onClick"];
+var _hoisted_11$7 = {
 	key: 0,
 	class: "ai-token-total"
 };
-var _hoisted_13$6 = { class: "ai-truncate" };
-var _hoisted_14$6 = ["aria-label", "disabled"];
+var _hoisted_12$6 = { class: "ai-truncate" };
+var _hoisted_13$6 = ["aria-label", "disabled"];
 // src/components/AiComposer.vue
 var AiComposer_default = /* @__PURE__ */ defineComponent({
 	__name: "AiComposer",
@@ -6365,16 +7204,26 @@ var AiComposer_default = /* @__PURE__ */ defineComponent({
 		const ai = useAiInstance(props);
 		const t = ai.t;
 		const state = ai.state;
-		const area = ref(null);
+		const form = ref(null);
+		const editor = ref(null);
 		const box = ref(null);
 		const files = ref(null);
 		const picker = ref(null);
 		const pickerOpen = ref(false);
 		const query = ref("");
+		/** the draft the field shows */
+		let shown = "";
+		/** the caret when the field last looked for a mention, for picks made with the pointer */
+		let caret = null;
+		/** how many characters before the caret the mention takes, or null without one */
 		let mention = null;
 		let inserted = false;
 		const plan = computed(() => ai.plan && openSteps(ai.plan).length ? ai.plan : null);
 		const canSend = computed(() => ai.ready && !state.running && !!state.draft.trim() && !state.adding.length);
+		const placeholder = computed(() => ai.ready ? t("placeholder") : t("placeholderOff"));
+		const empty = computed(() => !state.draft && !state.adding.length);
+		/** what the app has open, which goes with the next message without standing in its text */
+		const context = computed(() => ai.chips.filter((c) => !state.attached.some((r) => r.uri === c.uri)));
 		const chatAuto = computed({
 			get: () => state.chatAutoApprove || state.preferences.autoApproveWrites,
 			set: (v) => ai.setChatAutoApprove(v)
@@ -6403,80 +7252,153 @@ var AiComposer_default = /* @__PURE__ */ defineComponent({
 			window.removeEventListener("pagehide", flush);
 			flush();
 		});
-		function resize() {
-			const el = area.value;
-			if (!el) return;
-			el.style.height = "auto";
-			el.style.height = `${el.scrollHeight + 2}px`;
+		function commit(root) {
+			shown = serialize(root);
+			state.draft = shown;
+		}
+		/** After an edit by the user, the attached resources follow the tokens. Removed ones detach and ones undo brought back attach again. */
+		function edited() {
+			const root = editor.value;
+			if (!root) return;
+			commit(root);
+			const present = tokens(root);
+			const uris = new Set(present.map((el) => el.dataset.uri));
+			for (const r of [...state.attached]) if (!uris.has(r.uri)) ai.detach(r.uri);
+			for (const el of present) {
+				const restored = refOf(el);
+				if (restored && !state.attached.some((r) => r.uri === restored.uri)) ai.attach(restored);
+			}
+			detectMention();
+		}
+		/** Puts a token in place of `range`, with a space on each side where text would touch it. */
+		function place(range, el, moveCaret) {
+			const end = range.cloneRange();
+			end.collapse(false);
+			const before = charBeside(range, true);
+			const nodes = [el];
+			if (before && !/\s/.test(before)) nodes.unshift(document.createTextNode(" "));
+			if (!/\s/.test(charBeside(end, false))) nodes.push(document.createTextNode(" "));
+			insertNodes(range, nodes, moveCaret);
+		}
+		/** Adds a token from outside the field at the caret while the composer has focus, else at the end. */
+		function placeOutside(root, el, atEnd) {
+			const active = document.activeElement;
+			const range = atEnd || !active || !form.value?.contains(active) ? null : rangeIn(root);
+			place(range ?? endRange(root), el, range !== null);
+		}
+		function dropDetached(root) {
+			let changed = false;
+			for (const el of tokens(root)) {
+				if (state.attached.some((r) => r.uri === el.dataset.uri)) continue;
+				dropToken(el);
+				changed = true;
+			}
+			return changed;
+		}
+		/** Adds a token for each attached resource the field lacks, in place of the placeholder of its upload when it has one. */
+		function addAttached(root, atEnd) {
+			const present = new Set(tokens(root).map((el) => el.dataset.uri));
+			let changed = false;
+			for (const r of state.attached) {
+				if (present.has(r.uri)) continue;
+				present.add(r.uri);
+				changed = true;
+				const placeholders = pendingTokens(root).filter((el) => el.dataset.name === r.label);
+				const finished = placeholders.length > state.adding.filter((name) => name === r.label).length ? placeholders[0] : void 0;
+				if (finished) replaceToken(finished, refElement(r));
+				else placeOutside(root, refElement(r), atEnd);
+			}
+			return changed;
+		}
+		/** Shows a placeholder for each file being added and drops those of files that failed. */
+		function matchAdding(root, atEnd) {
+			const wanted = [...state.adding];
+			let changed = false;
+			for (const el of pendingTokens(root)) {
+				const i = wanted.indexOf(el.dataset.name ?? "");
+				if (i >= 0) wanted.splice(i, 1);
+				else {
+					dropToken(el);
+					changed = true;
+				}
+			}
+			for (const name of wanted) {
+				placeOutside(root, pendingElement(name, t("attachments.adding", { name })), atEnd);
+				changed = true;
+			}
+			return changed;
+		}
+		/** Brings the field in line with the draft, the attached resources and the files being added after changes from outside it. */
+		function sync() {
+			const root = editor.value;
+			if (!root) return;
+			const rendered = state.draft !== shown;
+			if (rendered) {
+				fill(root, splitRefs(state.draft, state.attached).map((part) => typeof part === "string" ? part : refElement(part)));
+				shown = state.draft;
+			}
+			let changed = dropDetached(root);
+			changed = addAttached(root, rendered) || changed;
+			changed = matchAdding(root, rendered) || changed;
+			if (changed) commit(root);
+			if (rendered && document.activeElement === root) select(endRange(root));
 		}
 		function detectMention() {
-			const el = area.value;
-			if (!el) return;
-			const before = el.value.slice(0, el.selectionStart);
-			const at = /(?:^|\s)@([^\s@]*)$/.exec(before);
-			const uri = /(?:^|\s)([a-z][a-z0-9+.-]*:\/\/\S*)$/i.exec(before);
-			if (at) {
-				mention = before.length - at[1].length - 1;
-				query.value = at[1];
+			const root = editor.value;
+			const range = root && rangeIn(root);
+			if (range) caret = range.cloneRange();
+			const before = range?.collapsed ? textBefore(range) : "";
+			const at = /(?:^|\s)@([^\s@]*)$/.exec(before)?.[1];
+			const uri = /(?:^|\s)([a-z][a-z0-9+.-]*:\/\/\S*)$/i.exec(before)?.[1];
+			if (at !== void 0) {
+				mention = at.length + 1;
+				query.value = at;
 				pickerOpen.value = true;
-			} else if (uri && !/^https?:/i.test(uri[1])) {
-				mention = before.length - uri[1].length;
-				query.value = uri[1];
+			} else if (uri !== void 0 && !/^https?:/i.test(uri)) {
+				mention = uri.length;
+				query.value = uri;
 				pickerOpen.value = true;
 			} else if (mention !== null) {
 				pickerOpen.value = false;
 				mention = null;
 			}
 		}
-		function onInput() {
-			resize();
-			detectMention();
-		}
-		function pick(ref) {
-			const el = area.value;
-			if (el && mention !== null) {
-				const end = el.selectionStart;
-				const tail = state.draft.slice(end);
-				const replacement = ref.uri + (tail && /^\s/.test(tail) ? "" : " ");
-				state.draft = state.draft.slice(0, mention) + replacement + tail;
-				const caret = mention + replacement.length;
-				nextTick(() => {
-					el.setSelectionRange(caret, caret);
-					resize();
-				});
-			}
+		function pick(item) {
+			const root = editor.value;
+			const el = root && mention !== null ? refElement(item) : null;
+			const at = root && (rangeIn(root) ?? caret);
+			if (root && el && at && mention !== null) {
+				root.focus();
+				place(rangeBack(at, mention), el, true);
+				edited();
+			} else ai.attach(item);
 			mention = null;
-			ai.attach(ref);
-			el?.focus();
 		}
 		function openPicker() {
-			const el = area.value;
-			if (!el) return;
+			const root = editor.value;
+			if (!root) return;
 			if (pickerOpen.value) {
 				pickerOpen.value = false;
-				el.focus();
+				root.focus();
 				return;
 			}
-			const start = el.selectionStart;
-			const before = state.draft.slice(0, start);
-			const insert = before && !/\s$/.test(before) ? " @" : "@";
-			state.draft = before + insert + state.draft.slice(el.selectionEnd);
-			const caret = start + insert.length;
+			const range = (rangeIn(root) ?? endRange(root)).cloneRange();
+			const before = charBeside(range, true);
+			root.focus();
+			insertText(range, before && !/\s/.test(before) ? " @" : "@");
 			inserted = true;
-			nextTick(() => {
-				el.focus();
-				el.setSelectionRange(caret, caret);
-				detectMention();
-			});
+			edited();
 		}
 		watch(pickerOpen, (open) => {
 			if (open || !inserted) return;
 			inserted = false;
-			if (mention === null || state.draft[mention] !== "@") return;
-			const at = mention;
+			const root = editor.value;
+			const range = root && (rangeIn(root) ?? caret);
+			const length = mention;
 			mention = null;
-			state.draft = state.draft.slice(0, at) + state.draft.slice(at + 1 + query.value.length);
-			nextTick(() => area.value?.setSelectionRange(at, at));
+			if (!range || length === null || !textBefore(range).endsWith(`@${query.value}`)) return;
+			deleteRange(rangeBack(range, length));
+			edited();
 		});
 		function send() {
 			if (!canSend.value) return;
@@ -6485,13 +7407,26 @@ var AiComposer_default = /* @__PURE__ */ defineComponent({
 			pickerOpen.value = false;
 			ai.send();
 		}
-		function focusEnd() {
-			const el = area.value;
-			if (!el) return;
-			el.focus();
-			el.setSelectionRange(el.value.length, el.value.length);
+		function focusEnd(options) {
+			const root = editor.value;
+			if (!root) return;
+			root.focus(options);
+			select(endRange(root));
 		}
 		watch(() => state.focusRequest, () => nextTick(focusEnd));
+		/** Deletes the token next to the caret as a whole, as one step the browser can undo. */
+		function removeToken(backwards) {
+			const root = editor.value;
+			const range = root && rangeIn(root);
+			if (!range?.collapsed) return false;
+			const node = besideCaret(range, backwards);
+			if (!isToken(node)) return false;
+			const whole = document.createRange();
+			whole.selectNode(node);
+			deleteRange(whole);
+			edited();
+			return true;
+		}
 		function onKey(e) {
 			if (e.isComposing) return;
 			if (picker.value?.key(e)) {
@@ -6506,41 +7441,59 @@ var AiComposer_default = /* @__PURE__ */ defineComponent({
 					e.preventDefault();
 					ai.stop();
 				} else if (!state.draft) emit("escape");
+			} else if ((e.key === "Backspace" || e.key === "Delete") && removeToken(e.key === "Backspace")) e.preventDefault();
+		}
+		function onBeforeInput(e) {
+			if (e.inputType.startsWith("format")) e.preventDefault();
+			else if (e.inputType === "insertParagraph" && !e.isComposing) {
+				e.preventDefault();
+				send();
 			}
 		}
+		function pasteLong(range, text) {
+			if (!range.collapsed) {
+				deleteRange(range);
+				edited();
+			}
+			ai.attachText(text, "pasted-text.txt").then((attached) => {
+				if (!attached) return;
+				pasteNotice.value = true;
+				clearTimeout(pasteTimer);
+				pasteTimer = setTimeout(() => {
+					pasteNotice.value = false;
+				}, 5e3);
+			});
+		}
 		function onPaste(e) {
-			const list = [...e.clipboardData?.files ?? []];
+			e.preventDefault();
+			const data = e.clipboardData;
+			const root = editor.value;
+			if (!data || !root) return;
+			const list = [...data.files];
 			if (list.length) {
-				e.preventDefault();
 				ai.attachFiles(list);
 				return;
 			}
-			const text = e.clipboardData?.getData("text/plain") ?? "";
-			if (text.length > 12e3) {
-				e.preventDefault();
-				const el = area.value;
-				const start = el?.selectionStart ?? state.draft.length;
-				const end = el?.selectionEnd ?? start;
-				const original = state.draft;
-				ai.attachText(text, "pasted-text.txt").then((ref) => {
-					if (!ref) return;
-					const at = state.draft === original ? start : el?.selectionStart ?? state.draft.length;
-					const to = state.draft === original ? end : el?.selectionEnd ?? at;
-					const before = state.draft.slice(0, at);
-					const after = state.draft.slice(to);
-					const reference = (before && !/\s$/.test(before) ? " " : "") + ref.uri + (after && /^\s/.test(after) ? "" : " ");
-					state.draft = before + reference + after;
-					pasteNotice.value = true;
-					clearTimeout(pasteTimer);
-					pasteTimer = setTimeout(() => {
-						pasteNotice.value = false;
-					}, 5e3);
-					nextTick(() => {
-						el?.setSelectionRange(at + reference.length, at + reference.length);
-						resize();
-					});
-				});
+			const text = data.getData("text/plain");
+			const range = (rangeIn(root) ?? endRange(root)).cloneRange();
+			if (text.length > 12e3) pasteLong(range, text);
+			else if (text) {
+				insertText(range, text.replaceAll("\r\n", "\n"));
+				edited();
 			}
+		}
+		/** Copies the selection as the draft would have it, with the URIs of its tokens. */
+		function onCopy(e, cut) {
+			const root = editor.value;
+			const range = root && rangeIn(root);
+			if (!range || range.collapsed || !e.clipboardData) return;
+			const holder = document.createElement("div");
+			holder.append(range.cloneContents());
+			e.clipboardData.setData("text/plain", serialize(holder));
+			e.preventDefault();
+			if (!cut) return;
+			deleteRange(range.cloneRange());
+			edited();
 		}
 		function onFiles() {
 			const list = [...files.value?.files ?? []];
@@ -6549,16 +7502,51 @@ var AiComposer_default = /* @__PURE__ */ defineComponent({
 		}
 		function onDrop(e) {
 			const list = [...e.dataTransfer?.files ?? []];
-			if (!list.length) return;
+			if (list.length) {
+				e.preventDefault();
+				e.stopPropagation();
+				ai.attachFiles(list);
+				return;
+			}
+			const root = editor.value;
+			const text = e.dataTransfer?.getData("text/plain");
+			if (!root || !text || !(e.target instanceof Node) || !root.contains(e.target)) return;
 			e.preventDefault();
-			e.stopPropagation();
-			ai.attachFiles(list);
+			const range = rangeAtPoint(root, e.clientX, e.clientY) ?? endRange(root);
+			root.focus();
+			insertText(range, text.replaceAll("\r\n", "\n"));
+			edited();
 		}
-		watch(() => state.draft, () => nextTick(resize));
+		function tokenAt(target) {
+			const el = target instanceof Element ? target.closest(".ai-ref[data-uri]") : null;
+			return el && editor.value?.contains(el) ? el : null;
+		}
+		function onClick(e) {
+			const uri = tokenAt(e.target)?.dataset.uri;
+			if (!uri) {
+				detectMention();
+				return;
+			}
+			hide();
+			ai.openResource(uri);
+		}
+		function onPointerOver(e) {
+			const el = tokenAt(e.target);
+			if (el?.dataset.uri && e.pointerType !== "touch" && tokenAt(e.relatedTarget) !== el) show(el, el.dataset.uri);
+		}
+		function onPointerOut(e) {
+			const el = tokenAt(e.target);
+			if (el && tokenAt(e.relatedTarget) !== el) hide();
+		}
+		watch([
+			() => state.draft,
+			() => state.attached.map((r) => r.uri).join("\n"),
+			() => state.adding.join("\n")
+		], sync);
 		onMounted(() => {
-			resize();
+			sync();
 			window.addEventListener("pagehide", flush);
-			if (props.autofocus) area.value?.focus({ preventScroll: true });
+			if (props.autofocus) focusEnd({ preventScroll: true });
 		});
 		__expose({
 			focus: focusEnd,
@@ -6566,9 +7554,11 @@ var AiComposer_default = /* @__PURE__ */ defineComponent({
 		});
 		return (_ctx, _cache) => {
 			return openBlock(), createElementBlock("form", {
+				ref_key: "form",
+				ref: form,
 				class: "ai-composer",
 				onSubmit: withModifiers(send, ["prevent"]),
-				onDragover: _cache[9] || (_cache[9] = withModifiers(() => {}, ["prevent"])),
+				onDragover: _cache[10] || (_cache[10] = withModifiers(() => {}, ["prevent"])),
 				onDrop
 			}, [
 				allowedTools.value ? (openBlock(), createElementBlock("div", _hoisted_1$7, [
@@ -6580,76 +7570,86 @@ var AiComposer_default = /* @__PURE__ */ defineComponent({
 						onClick: _cache[0] || (_cache[0] = ($event) => unref(ai).resetAllowedTools())
 					}, toDisplayString(unref(t)("resetAllowedTools")), 1)
 				])) : createCommentVNode("", true),
-				plan.value || unref(ai).chips.length || unref(state).adding.length || unref(state).attachError || pasteNotice.value ? (openBlock(), createElementBlock("div", _hoisted_3$7, [
+				plan.value || unref(state).attachError || pasteNotice.value ? (openBlock(), createElementBlock("div", _hoisted_3$7, [
 					plan.value ? (openBlock(), createBlock(AiPlan_default, {
 						key: 0,
 						plan: plan.value,
 						t: unref(t)
 					}, null, 8, ["plan", "t"])) : createCommentVNode("", true),
-					unref(ai).chips.length || unref(state).adding.length ? (openBlock(), createElementBlock("div", _hoisted_4$7, [createVNode(AiChips_default, {
-						items: unref(ai).chips,
-						t: unref(t),
-						removable: "",
-						onOpen: _cache[1] || (_cache[1] = (c) => unref(ai).openResource(c.uri)),
-						onRemove: _cache[2] || (_cache[2] = (c) => unref(ai).detach(c.uri))
-					}, null, 8, ["items", "t"]), (openBlock(true), createElementBlock(Fragment, null, renderList(unref(state).adding, (name, i) => {
-						return openBlock(), createElementBlock("span", {
-							key: `adding-${i}`,
-							class: "ai-chip ai-chip-adding"
-						}, [_cache[10] || (_cache[10] = createElementVNode("span", { class: "ai-spinner" }, null, -1)), createElementVNode("span", _hoisted_5$7, toDisplayString(unref(t)("attachments.adding", { name })), 1)]);
-					}), 128))])) : createCommentVNode("", true),
-					unref(state).attachError ? (openBlock(), createElementBlock("div", _hoisted_6$7, toDisplayString(unref(state).attachError), 1)) : createCommentVNode("", true),
-					pasteNotice.value ? (openBlock(), createElementBlock("div", _hoisted_7$7, toDisplayString(unref(t)("pastedNotice")), 1)) : createCommentVNode("", true)
+					unref(state).attachError ? (openBlock(), createElementBlock("div", _hoisted_4$7, toDisplayString(unref(state).attachError), 1)) : createCommentVNode("", true),
+					pasteNotice.value ? (openBlock(), createElementBlock("div", _hoisted_5$7, toDisplayString(unref(t)("pastedNotice")), 1)) : createCommentVNode("", true)
 				])) : createCommentVNode("", true),
 				createElementVNode("div", {
 					ref_key: "box",
 					ref: box,
 					class: "ai-input-box",
-					onClick: _cache[7] || (_cache[7] = withModifiers(($event) => area.value?.focus(), ["self"]))
-				}, [withDirectives(createElementVNode("textarea", {
-					ref_key: "area",
-					ref: area,
-					"onUpdate:modelValue": _cache[3] || (_cache[3] = ($event) => unref(state).draft = $event),
-					rows: "1",
-					class: "ai-textarea",
-					placeholder: unref(ai).ready ? unref(t)("placeholder") : unref(t)("placeholderOff"),
+					onClick: _cache[8] || (_cache[8] = withModifiers(($event) => focusEnd(), ["self"]))
+				}, [createElementVNode("div", {
+					ref_key: "editor",
+					ref: editor,
+					class: normalizeClass(["ai-textarea ai-editor", { "ai-editor-empty": empty.value }]),
+					role: "textbox",
+					"aria-multiline": "true",
 					"aria-label": unref(t)("placeholder"),
-					disabled: !unref(ai).ready,
+					"aria-placeholder": placeholder.value,
+					"aria-disabled": unref(ai).ready ? void 0 : "true",
+					"data-placeholder": placeholder.value,
+					contenteditable: unref(ai).ready ? "true" : "false",
 					enterkeyhint: "send",
-					onInput,
-					onClick: detectMention,
+					onBeforeinput: onBeforeInput,
+					onInput: edited,
 					onKeydown: onKey,
-					onPaste
-				}, null, 40, _hoisted_8$7), [[vModelText, unref(state).draft]]), createElementVNode("div", _hoisted_9$7, [
+					onClick,
+					onMousedown: _cache[1] || (_cache[1] = ($event) => tokenAt($event.target) && $event.preventDefault()),
+					onPaste,
+					onCopy: _cache[2] || (_cache[2] = ($event) => onCopy($event, false)),
+					onCut: _cache[3] || (_cache[3] = ($event) => onCopy($event, true)),
+					onDragstart: _cache[4] || (_cache[4] = withModifiers(() => {}, ["prevent"])),
+					onPointerover: onPointerOver,
+					onPointerout: onPointerOut
+				}, null, 42, _hoisted_6$7), createElementVNode("div", _hoisted_7$7, [
 					withDirectives((openBlock(), createElementBlock("button", {
 						type: "button",
 						class: "ai-icon-btn ai-sm",
 						disabled: !unref(ai).ready,
-						onClick: _cache[4] || (_cache[4] = ($event) => files.value?.click())
-					}, [createVNode(unref(Paperclip))], 8, _hoisted_10$7)), [[unref(vTooltip), unref(t)("attach")]]),
+						onClick: _cache[5] || (_cache[5] = ($event) => files.value?.click())
+					}, [createVNode(unref(Paperclip))], 8, _hoisted_8$7)), [[unref(vTooltip), unref(t)("attach")]]),
 					withDirectives((openBlock(), createElementBlock("button", {
 						type: "button",
 						class: "ai-icon-btn ai-sm",
 						"aria-pressed": pickerOpen.value,
 						disabled: !unref(ai).ready,
 						onClick: openPicker
-					}, [createVNode(unref(AtSign))], 8, _hoisted_11$7)), [[unref(vTooltip), unref(t)("mention")]]),
-					tokenTotal.value ? withDirectives((openBlock(), createElementBlock("span", _hoisted_12$6, [createTextVNode(toDisplayString(unref(t)("tokenTotal", { count: unref(compactNumber)(tokenTotal.value, unref(ai).locale()) })), 1)])), [[unref(vTooltip), unref(usageText)(tokenUsage.value, unref(t), unref(ai).locale())]]) : createCommentVNode("", true),
+					}, [createVNode(unref(AtSign))], 8, _hoisted_9$7)), [[unref(vTooltip), unref(t)("mention")]]),
+					(openBlock(true), createElementBlock(Fragment, null, renderList(context.value, (c) => {
+						return openBlock(), createElementBlock("span", {
+							key: c.uri,
+							class: "ai-context"
+						}, [createVNode(AiRef_default, {
+							item: c,
+							onClick: ($event) => unref(ai).openResource(c.uri)
+						}, null, 8, ["item", "onClick"]), withDirectives((openBlock(), createElementBlock("button", {
+							type: "button",
+							class: "ai-context-remove",
+							onClick: ($event) => unref(ai).detach(c.uri)
+						}, [createVNode(unref(X))], 8, _hoisted_10$7)), [[unref(vTooltip), unref(t)("remove")]])]);
+					}), 128)),
+					tokenTotal.value ? withDirectives((openBlock(), createElementBlock("span", _hoisted_11$7, [createTextVNode(toDisplayString(unref(t)("tokenTotal", { count: unref(compactNumber)(tokenTotal.value, unref(ai).locale()) })), 1)])), [[unref(vTooltip), unref(usageText)(tokenUsage.value, unref(t), unref(ai).locale())]]) : createCommentVNode("", true),
 					_cache[11] || (_cache[11] = createElementVNode("span", { class: "ai-spacer" }, null, -1)),
 					withDirectives((openBlock(), createBlock(AiSwitch_default, {
 						modelValue: chatAuto.value,
-						"onUpdate:modelValue": _cache[5] || (_cache[5] = ($event) => chatAuto.value = $event),
+						"onUpdate:modelValue": _cache[6] || (_cache[6] = ($event) => chatAuto.value = $event),
 						class: "ai-auto",
 						disabled: unref(state).preferences.autoApproveWrites
 					}, {
-						default: withCtx(() => [createElementVNode("span", _hoisted_13$6, toDisplayString(unref(t)("autoApprove")), 1)]),
+						default: withCtx(() => [createElementVNode("span", _hoisted_12$6, toDisplayString(unref(t)("autoApprove")), 1)]),
 						_: 1
 					}, 8, ["modelValue", "disabled"])), [[unref(vTooltip), unref(t)("autoApproveHint")]]),
 					unref(state).running ? withDirectives((openBlock(), createElementBlock("button", {
 						key: 1,
 						type: "button",
 						class: "ai-send ai-stop",
-						onClick: _cache[6] || (_cache[6] = ($event) => unref(ai).stop())
+						onClick: _cache[7] || (_cache[7] = ($event) => unref(ai).stop())
 					}, [createVNode(unref(Square))])), [[unref(vTooltip), {
 						text: unref(t)("stop"),
 						keys: "Esc"
@@ -6659,7 +7659,7 @@ var AiComposer_default = /* @__PURE__ */ defineComponent({
 						type: "submit",
 						class: "ai-send",
 						disabled: !canSend.value
-					}, [createVNode(unref(ArrowUp))], 8, _hoisted_14$6)), [[unref(vTooltip), {
+					}, [createVNode(unref(ArrowUp))], 8, _hoisted_13$6)), [[unref(vTooltip), {
 						text: unref(t)("sendHint"),
 						keys: "Enter"
 					}]])
@@ -6676,7 +7676,7 @@ var AiComposer_default = /* @__PURE__ */ defineComponent({
 					ref_key: "picker",
 					ref: picker,
 					open: pickerOpen.value,
-					"onUpdate:open": _cache[8] || (_cache[8] = ($event) => pickerOpen.value = $event),
+					"onUpdate:open": _cache[9] || (_cache[9] = ($event) => pickerOpen.value = $event),
 					ai: unref(ai),
 					anchor: box.value,
 					boundary: __props.boundary,
@@ -6689,7 +7689,7 @@ var AiComposer_default = /* @__PURE__ */ defineComponent({
 					"boundary",
 					"query"
 				])
-			], 32);
+			], 544);
 		};
 	}
 });
@@ -8050,7 +9050,34 @@ var _hoisted_39 = {
 	key: 0,
 	class: "ai-card-error"
 };
-var _hoisted_40 = { class: "ai-field ai-switches" };
+var _hoisted_40 = {
+	key: 1,
+	class: "ai-field"
+};
+var _hoisted_41 = {
+	class: "ai-field-label",
+	for: "ai-settings-image"
+};
+var _hoisted_42 = ["value"];
+var _hoisted_43 = { value: "" };
+var _hoisted_44 = ["label"];
+var _hoisted_45 = ["value"];
+var _hoisted_46 = {
+	key: 2,
+	class: "ai-field"
+};
+var _hoisted_47 = {
+	class: "ai-field-label",
+	for: "ai-settings-speech"
+};
+var _hoisted_48 = { class: "ai-model-row" };
+var _hoisted_49 = ["value"];
+var _hoisted_50 = { value: "" };
+var _hoisted_51 = ["label"];
+var _hoisted_52 = ["value"];
+var _hoisted_53 = ["aria-label", "value"];
+var _hoisted_54 = ["value"];
+var _hoisted_55 = { class: "ai-field ai-switches" };
 // src/components/AiSettings.vue
 var AiSettings_default = /* @__PURE__ */ defineComponent({
 	__name: "AiSettings",
@@ -8104,12 +9131,33 @@ var AiSettings_default = /* @__PURE__ */ defineComponent({
 			if (ai.connection && m) ai.select(ai.connection.id, m);
 			customModel.value = "";
 		}
+		const choiceKey = (connection, model) => `${connection}\n${model}`;
+		function mediaGroups(lists) {
+			return usable.value.flatMap((connection) => {
+				const items = lists[connection.id]?.items ?? [];
+				return items.length ? [{
+					connection,
+					items
+				}] : [];
+			});
+		}
+		const imageGroups = computed(() => mediaGroups(state.imageModels));
+		const speechGroups = computed(() => mediaGroups(state.speechModels));
+		const imageValue = computed(() => ai.imageConnection && ai.imageModel ? choiceKey(ai.imageConnection.id, ai.imageModel) : "");
+		const speechValue = computed(() => ai.speechConnection && ai.speechModel ? choiceKey(ai.speechConnection.id, ai.speechModel) : "");
+		function pickMedia(e, select) {
+			const [connection = "", model = ""] = e.target.value.split("\n");
+			select(connection && model ? {
+				connection,
+				model
+			} : null);
+		}
 		watch(() => ai.connection?.id, (id) => id && void ai.loadModels(id), { immediate: true });
 		onMounted(() => void ai.init().then(() => ai.refreshConnections()));
 		return (_ctx, _cache) => {
 			return openBlock(), createElementBlock("div", _hoisted_1, [
 				renderSlot(_ctx.$slots, "before"),
-				!unref(state).connectionsLoaded ? (openBlock(), createElementBlock("div", _hoisted_2, [..._cache[6] || (_cache[6] = [createElementVNode("span", { class: "ai-spinner" }, null, -1)])])) : (openBlock(), createElementBlock(Fragment, { key: 1 }, [
+				!unref(state).connectionsLoaded ? (openBlock(), createElementBlock("div", _hoisted_2, [..._cache[9] || (_cache[9] = [createElementVNode("span", { class: "ai-spinner" }, null, -1)])])) : (openBlock(), createElementBlock(Fragment, { key: 1 }, [
 					unref(state).connectionsError ? (openBlock(), createElementBlock("p", _hoisted_3, toDisplayString(unref(state).connectionsError), 1)) : !visible.value.length ? (openBlock(), createElementBlock("p", _hoisted_4, toDisplayString(unref(t)("connections.noConnections")), 1)) : createCommentVNode("", true),
 					sites.value.length ? (openBlock(), createElementBlock("section", _hoisted_5, [createElementVNode("h3", null, toDisplayString(unref(t)("connections.site")), 1), createElementVNode("div", _hoisted_6, [(openBlock(true), createElementBlock(Fragment, null, renderList(sites.value, (c) => {
 						return openBlock(), createElementBlock("div", {
@@ -8214,13 +9262,56 @@ var AiSettings_default = /* @__PURE__ */ defineComponent({
 							}, toDisplayString(unref(t)("connections.save")), 9, _hoisted_38)], 32),
 							models.value?.error ? (openBlock(), createElementBlock("p", _hoisted_39, toDisplayString(models.value.error), 1)) : createCommentVNode("", true)
 						])) : createCommentVNode("", true),
-						createElementVNode("div", _hoisted_40, [createVNode(AiSwitch_default, {
+						imageGroups.value.length ? (openBlock(), createElementBlock("div", _hoisted_40, [createElementVNode("label", _hoisted_41, toDisplayString(unref(t)("media.images")), 1), createElementVNode("select", {
+							id: "ai-settings-image",
+							class: "ai-input",
+							value: imageValue.value,
+							onChange: _cache[4] || (_cache[4] = ($event) => pickMedia($event, unref(ai).selectImageModel))
+						}, [createElementVNode("option", _hoisted_43, toDisplayString(unref(t)("media.off")), 1), (openBlock(true), createElementBlock(Fragment, null, renderList(imageGroups.value, (g) => {
+							return openBlock(), createElementBlock("optgroup", {
+								key: g.connection.id,
+								label: g.connection.name
+							}, [(openBlock(true), createElementBlock(Fragment, null, renderList(g.items, (m) => {
+								return openBlock(), createElementBlock("option", {
+									key: m.id,
+									value: choiceKey(g.connection.id, m.id)
+								}, toDisplayString(m.name || m.id), 9, _hoisted_45);
+							}), 128))], 8, _hoisted_44);
+						}), 128))], 40, _hoisted_42)])) : createCommentVNode("", true),
+						speechGroups.value.length ? (openBlock(), createElementBlock("div", _hoisted_46, [createElementVNode("label", _hoisted_47, toDisplayString(unref(t)("media.speech")), 1), createElementVNode("div", _hoisted_48, [createElementVNode("select", {
+							id: "ai-settings-speech",
+							class: "ai-input",
+							value: speechValue.value,
+							onChange: _cache[5] || (_cache[5] = ($event) => pickMedia($event, unref(ai).selectSpeechModel))
+						}, [createElementVNode("option", _hoisted_50, toDisplayString(unref(t)("media.off")), 1), (openBlock(true), createElementBlock(Fragment, null, renderList(speechGroups.value, (g) => {
+							return openBlock(), createElementBlock("optgroup", {
+								key: g.connection.id,
+								label: g.connection.name
+							}, [(openBlock(true), createElementBlock(Fragment, null, renderList(g.items, (m) => {
+								return openBlock(), createElementBlock("option", {
+									key: m.id,
+									value: choiceKey(g.connection.id, m.id)
+								}, toDisplayString(m.name || m.id), 9, _hoisted_52);
+							}), 128))], 8, _hoisted_51);
+						}), 128))], 40, _hoisted_49), unref(ai).speechReady && unref(ai).speechVoices.length ? (openBlock(), createElementBlock("select", {
+							key: 0,
+							class: "ai-input",
+							"aria-label": unref(t)("media.voice"),
+							value: unref(ai).speechVoice,
+							onChange: _cache[6] || (_cache[6] = ($event) => unref(ai).selectSpeechVoice($event.target.value))
+						}, [(openBlock(true), createElementBlock(Fragment, null, renderList(unref(ai).speechVoices, (v) => {
+							return openBlock(), createElementBlock("option", {
+								key: v,
+								value: v
+							}, toDisplayString(v), 9, _hoisted_54);
+						}), 128))], 40, _hoisted_53)) : createCommentVNode("", true)])])) : createCommentVNode("", true),
+						createElementVNode("div", _hoisted_55, [createVNode(AiSwitch_default, {
 							modelValue: autoWrites.value,
-							"onUpdate:modelValue": _cache[4] || (_cache[4] = ($event) => autoWrites.value = $event),
+							"onUpdate:modelValue": _cache[7] || (_cache[7] = ($event) => autoWrites.value = $event),
 							label: unref(t)("connections.autoWrites")
 						}, null, 8, ["modelValue", "label"]), createVNode(AiSwitch_default, {
 							modelValue: autoExternal.value,
-							"onUpdate:modelValue": _cache[5] || (_cache[5] = ($event) => autoExternal.value = $event),
+							"onUpdate:modelValue": _cache[8] || (_cache[8] = ($event) => autoExternal.value = $event),
 							label: unref(t)("connections.autoExternal")
 						}, null, 8, ["modelValue", "label"])])
 					])) : createCommentVNode("", true)

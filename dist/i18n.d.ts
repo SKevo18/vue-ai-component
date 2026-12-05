@@ -20,9 +20,6 @@ export declare const en: {
     retry: string;
     dismiss: string;
     dropFiles: string;
-    moreChips: string;
-    moreChipsLabel: string;
-    fewerChips: string;
     copy: string;
     copied: string;
     usageIn: string;
@@ -67,6 +64,8 @@ export declare const en: {
         rejected: string;
         read: string;
         plan: string;
+        image: string;
+        openImage: string;
     };
     approval: {
         ask: string;
@@ -168,6 +167,14 @@ export declare const en: {
         clearBrowserKeys: string;
         clearBrowserKeysConfirm: string;
         noConnections: string;
+    };
+    media: {
+        images: string;
+        speech: string;
+        voice: string;
+        off: string;
+        noImages: string;
+        noSpeech: string;
     };
     errors: {
         tools: string;

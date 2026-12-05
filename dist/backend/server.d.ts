@@ -1,4 +1,4 @@
-import type { AiBackend, AiConnection } from "./types";
+import type { AiBackend, AiConnection, MediaBackend } from "./types";
 /** the providers of the Go package `github.com/SKevo18/vue-ai-component/go/aiserver` */
 export type ServerProviderId = "chatgpt" | "codex" | "claude" | "antigravity" | "openai" | "anthropic" | "gemini";
 /** one provider's entry of `GET status` */
@@ -34,8 +34,8 @@ export interface ServerBackendOptions {
     connection?: (connection: AiConnection, status: ServerProviderStatus) => AiConnection;
 }
 /**
- * The backend of a server running the aiserver handler: subscription sign-ins and server-stored API keys with the
- * server's chat proxy. Merge it with createBrowserKeys to offer browser-held keys next to the sign-ins.
+ * The backend of a server running the aiserver handler, with subscription sign-ins and server-stored API keys behind
+ * the server's proxy. Merge it with createBrowserKeys to offer browser-held keys next to the sign-ins.
  */
-export declare function createServerBackend(options: ServerBackendOptions): AiBackend;
+export declare function createServerBackend(options: ServerBackendOptions): AiBackend & MediaBackend;
 export {};

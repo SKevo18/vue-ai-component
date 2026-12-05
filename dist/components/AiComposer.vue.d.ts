@@ -5,7 +5,7 @@ type __VLS_Props = {
     autofocus?: boolean;
 };
 declare function openPicker(): void;
-declare function focusEnd(): void;
+declare function focusEnd(options?: FocusOptions): void;
 declare const __VLS_export: import("vue").DefineComponent<__VLS_Props, {
     focus: typeof focusEnd;
     openPicker: typeof openPicker;
