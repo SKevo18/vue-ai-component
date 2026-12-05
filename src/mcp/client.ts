@@ -1,5 +1,5 @@
 import { SseParser } from "../core/sse";
-import { MCP_PROTOCOL_VERSION, McpError, type McpResource, type McpResourceContents, type McpResourceTemplate, type McpServerInfo, type McpSkill, type McpTool, type McpToolResult } from "./types";
+import { MCP_PROTOCOL_VERSION, McpError, SKILLS_EXTENSION, type McpResource, type McpResourceContents, type McpResourceTemplate, type McpServerInfo, type McpSkill, type McpTool, type McpToolResult } from "./types";
 
 export interface McpClientOptions {
   url: string;
@@ -170,7 +170,7 @@ export function createMcpClient(options: McpClientOptions): McpClient {
         jsonrpc: "2.0",
         id,
         method: "initialize",
-        params: { protocolVersion: MCP_PROTOCOL_VERSION, capabilities: {}, clientInfo: options.clientInfo ?? { name: "vue-ai-component", version: "1" } },
+        params: { protocolVersion: MCP_PROTOCOL_VERSION, capabilities: { extensions: { [SKILLS_EXTENSION]: {} } }, clientInfo: options.clientInfo ?? { name: "vue-ai-component", version: "1" } },
       },
       false,
       signal,

@@ -23,7 +23,7 @@ Tools that run in the tab go in `tools` next to the MCP servers, with the same a
 
 ## Skills
 
-Servers that declare the MCP Skills extension (`io.modelcontextprotocol/skills`, [SEP-2640](https://modelcontextprotocol.io/extensions/skills/overview)) get their skills listed in the system prompt, each with the id of its server. `read` loads a skill through the server that listed it and checks every file against the skill's manifest (size, SHA-256 digest and frontmatter) before the model sees it. A skill that changed since the listing is fetched again with `skills/get`, and files outside the manifest are never read. `skill://` resources of servers without the extension stay ordinary resources.
+The client declares the MCP Skills extension (`io.modelcontextprotocol/skills`, [SEP-2640](https://modelcontextprotocol.io/extensions/skills/overview)) when it connects, so a server knows the harness lists skills itself. Servers that declare it too get their skills listed in the system prompt, each with the id of its server. `read` loads a skill through the server that listed it and checks every file against the skill's manifest (size, SHA-256 digest and frontmatter) before the model sees it. A skill that changed since the listing is fetched again with `skills/get`, and files outside the manifest are never read. `skill://` resources of servers without the extension stay ordinary resources.
 
 Go servers on the official SDK serve skills with `github.com/SKevo18/vue-ai-component/go/mcpskills`:
 
