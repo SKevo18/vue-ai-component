@@ -41,20 +41,22 @@ export function createChatAttachments(state: AiState, store: AttachmentStore, de
 
   async function add(file: File): Promise<ResourceRef | null> {
     state.adding.push(file.name);
+    let ref: ResourceRef | null = null;
     try {
       const inspected = await inspectAttachment(file);
       const id = randomId(9);
       await store.put({ ...inspected, id, conversationId: state.conversationId });
-      const ref = { uri: `attachment://${id}`, label: file.name, size: inspected.size, icon: ICONS[inspected.kind] };
-      deps.attach(ref);
-      await deps.saveNow();
-      return ref;
+      ref = { uri: `attachment://${id}`, label: file.name, size: inspected.size, icon: ICONS[inspected.kind] };
     } catch (e) {
       state.attachError = `${file.name}: ${e instanceof AttachmentError ? deps.t(`attachments.${e.code}`) : errorText(e)}`;
-      return null;
     } finally {
       state.adding.splice(state.adding.indexOf(file.name), 1);
     }
+    if (!ref) return null;
+    // the file leaves `adding` in the same update that attaches it, so the composer swaps its placeholder for it
+    deps.attach(ref);
+    await deps.saveNow();
+    return ref;
   }
 
   function closePreview() {
@@ -86,7 +88,11 @@ export function createChatAttachments(state: AiState, store: AttachmentStore, de
     },
     async files() {
       const uris = new Set<string>();
-      for (const e of state.entries) if (e.role === "user") for (const r of e.resources ?? []) uris.add(r.uri);
+      for (const e of state.entries) {
+        if (e.role === "user") for (const r of e.resources ?? []) uris.add(r.uri);
+        // images tools saved, generated ones among them, are chat files too
+        else if (e.role === "tool") for (const image of e.images ?? []) if (!image.page) uris.add(image.uri);
+      }
       for (const r of state.attached) uris.add(r.uri);
       const found = await Promise.all([...uris].filter((u) => schemeOf(u) === "attachment").map((uri) => record(uri).then((r) => attachedFile(uri, r), () => null)));
       return found.filter((f): f is AttachedFile => f !== null);

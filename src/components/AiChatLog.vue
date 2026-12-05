@@ -2,13 +2,14 @@
 import { AlertCircle, RotateCcw, Settings, Sparkles, X } from "@lucide/vue";
 import { computed, nextTick, onMounted, ref, watch } from "vue";
 import type { Ai, Suggestion } from "../ai";
-import type { Entry } from "../core/entries";
+import type { Entry, UserEntry } from "../core/entries";
 import { useAiInstance, useElapsed } from "../ui/composables";
 import { toolLabel, usageParts } from "../ui/labels";
+import { splitRefs, type RefPart } from "../ui/refs";
 import { vTooltip } from "../ui/tooltip";
 import AiApproval from "./AiApproval.vue";
-import AiChips from "./AiChips.vue";
 import AiMarkdown from "./AiMarkdown.vue";
+import AiRef from "./AiRef.vue";
 import AiReasoning from "./AiReasoning.vue";
 import AiToolCard from "./AiToolCard.vue";
 
@@ -44,6 +45,14 @@ const streamingVisible = computed(() => {
 
 function visible(e: Entry): boolean {
   return e.role !== "assistant" || !!e.content || !!e.reasoning;
+}
+
+/** The message with its resources as tokens where their URIs stand. Resources missing from the text follow on a line of their own. */
+function messageParts(e: UserEntry): RefPart[] {
+  const resources = e.resources ?? [];
+  const parts = splitRefs(e.content, resources);
+  const rest = resources.filter((r) => !parts.includes(r));
+  return rest.length ? [...parts, "\n", ...rest.flatMap((r, i) => (i ? [" ", r] : [r]))] : parts;
 }
 
 const HEADLINES = new Set(["auth", "rate_limit", "network", "server", "bad_request", "unknown"]);
@@ -106,10 +115,7 @@ defineExpose({ scrollToEnd: () => scrollToEnd(true) });
     <ol v-else class="ai-entries">
       <template v-for="e in state.entries" :key="e.id">
         <li v-if="e.role === 'user'" class="ai-user">
-          <div class="ai-bubble">{{ e.content }}</div>
-          <div v-if="e.resources?.length" class="ai-user-chips">
-            <AiChips :items="e.resources" :t="t" @open="(r) => ai.openResource(r.uri)" />
-          </div>
+          <div class="ai-bubble"><template v-for="(part, i) in messageParts(e)" :key="i"><template v-if="typeof part === 'string'">{{ part }}</template><AiRef v-else :item="part" @click="ai.openResource(part.uri)" /></template></div>
         </li>
         <li v-else-if="e.role === 'assistant' && visible(e)" class="ai-assistant">
           <AiReasoning v-if="e.reasoning" :text="e.reasoning" :streaming="e.streaming && !e.content" :t="t" :ai="ai" />
@@ -221,15 +227,12 @@ defineExpose({ scrollToEnd: () => scrollToEnd(true) });
   white-space: pre-wrap;
   overflow-wrap: anywhere;
 }
-.ai-user-chips {
-  display: flex;
-  flex-wrap: wrap;
-  justify-content: flex-end;
-  gap: 4px;
-  max-width: 100%;
+.ai-bubble .ai-chip.ai-ref {
+  background: color-mix(in srgb, currentColor 10%, transparent);
+  color: inherit;
 }
-.ai-user-chips .ai-chip {
-  padding-right: 7px;
+.ai-bubble .ai-chip.ai-ref:hover {
+  background: color-mix(in srgb, currentColor 18%, transparent);
 }
 .ai-assistant {
   padding-right: 8px;

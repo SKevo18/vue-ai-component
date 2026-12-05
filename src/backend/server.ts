@@ -1,6 +1,6 @@
 import { toAiError } from "../core/sse";
 import { AiError, type Dialect } from "../core/types";
-import type { AiBackend, AiConnection, AiModel, ChatTransport, LoginResult, LoginStart } from "./types";
+import type { AiBackend, AiConnection, AiModel, ChatTransport, LoginResult, LoginStart, MediaBackend, MediaContent } from "./types";
 
 /** the providers of the Go package `github.com/SKevo18/vue-ai-component/go/aiserver` */
 export type ServerProviderId = "chatgpt" | "codex" | "claude" | "antigravity" | "openai" | "anthropic" | "gemini";
@@ -96,26 +96,25 @@ function serverError(body: string): ServerError | null {
   return null;
 }
 
-/**
- * The backend of a server running the aiserver handler: subscription sign-ins and server-stored API keys with the
- * server's chat proxy. Merge it with createBrowserKeys to offer browser-held keys next to the sign-ins.
- */
-export function createServerBackend(options: ServerBackendOptions): AiBackend {
+type Call = <T>(method: string, path: string, body?: unknown, signal?: AbortSignal) => Promise<{ status: number; data: T }>;
+
+interface Client {
+  base: string;
+  fetch: typeof fetch;
+  headers(extra?: Record<string, string>): Headers;
+  message(code: string, fallback: string): string;
+  call: Call;
+}
+
+function serverClient(options: ServerBackendOptions): Client {
   const base = options.baseUrl.replace(/\/+$/, "");
   const doFetch = options.fetch ?? ((input: RequestInfo | URL, init?: RequestInit) => fetch(input, init));
-  const listed = (options.providers ?? ORDER).map((p) => (typeof p === "string" ? { id: p } : p));
-  const overrides = new Map<string, Overrides>(listed.map(({ id, ...rest }) => [id, rest]));
-  const logins = new Map<string, string>();
-  const statuses = new Map<string, ServerProviderStatus>();
+  const message = (code: string, fallback: string) => options.message?.(code, fallback) ?? fallback;
 
   function headers(extra: Record<string, string> = {}): Headers {
     const h = new Headers(typeof options.headers === "function" ? options.headers() : options.headers);
     for (const [k, v] of Object.entries(extra)) h.set(k, v);
     return h;
-  }
-
-  function message(code: string, fallback: string): string {
-    return options.message?.(code, fallback) ?? fallback;
   }
 
   async function call<T>(method: string, path: string, body?: unknown, signal?: AbortSignal): Promise<{ status: number; data: T }> {
@@ -137,11 +136,79 @@ export function createServerBackend(options: ServerBackendOptions): AiBackend {
     if (!res.ok) {
       const e = serverError(text);
       if (!e) throw toAiError(res.status, text);
-      const kind = res.status === 401 || res.status === 403 || AUTH_CODES.test(e.code) ? "auth" : res.status >= 500 ? "server" : "bad_request";
+      const kind = res.status === 401 || res.status === 403 || AUTH_CODES.test(e.code) ? "auth" : res.status === 429 ? "rate_limit" : res.status >= 500 ? "server" : "bad_request";
       throw new AiError(kind, message(e.code, e.message), res.status, e.code);
     }
     return { status: res.status, data: (text ? JSON.parse(text) : null) as T };
   }
+
+  return { base, fetch: doFetch, headers, message, call };
+}
+
+/** a chat error of the server itself gets the vendor shape the harness reads, and sign-in errors become 401 */
+async function chatError(res: Response, message: Client["message"]): Promise<Response> {
+  if (res.ok) return res;
+  const text = await res.text();
+  const e = serverError(text);
+  if (!e || !(e.flat || AUTH_CODES.test(e.code) || e.code.startsWith("oauth_"))) return new Response(text, { status: res.status, headers: res.headers });
+  const status = AUTH_CODES.test(e.code) ? 401 : res.status;
+  return new Response(JSON.stringify({ error: { code: e.code, message: message(e.code, e.message) } }), { status, headers: { "Content-Type": "application/json" } });
+}
+
+function serverConnection(id: ServerProviderId, st: ServerProviderStatus, override: Overrides = {}): AiConnection {
+  const { hint: _hint, ...defaults } = DEFAULTS[id];
+  const { hint: _override, ...over } = override;
+  const here = st.connected && st.key_match !== false;
+  return {
+    ...defaults,
+    ...over,
+    id,
+    kind: st.kind === "oauth" ? "subscription" : "key",
+    connected: here,
+    account: here ? st.email || st.account_id || undefined : undefined,
+    enabled: st.enabled,
+  };
+}
+
+interface MediaAnswer {
+  data?: { b64_json?: string; mime_type?: string }[];
+}
+
+/** the image and speech routes. A provider without the kind answers 404, which lists no models. */
+function mediaRoutes(call: Call, provider: (id: string) => Promise<string>): MediaBackend {
+  async function list(id: string, route: string, signal?: AbortSignal): Promise<AiModel[]> {
+    try {
+      const { data } = await call<{ models?: AiModel[] }>("GET", `/${await provider(id)}/${route}`, undefined, signal);
+      return data.models ?? [];
+    } catch (e) {
+      if (e instanceof AiError && e.status === 404) return [];
+      throw e;
+    }
+  }
+  async function make(id: string, route: string, request: unknown, signal?: AbortSignal): Promise<MediaContent> {
+    const { data } = await call<MediaAnswer | null>("POST", `/${await provider(id)}/${route}`, request, signal);
+    const first = data?.data?.[0];
+    if (!first?.b64_json) throw new AiError("server", "The server returned no media.");
+    return { data: first.b64_json, mimeType: first.mime_type ?? "application/octet-stream" };
+  }
+  return {
+    imageModels: (id, signal) => list(id, "image-models", signal),
+    speechModels: (id, signal) => list(id, "speech-models", signal),
+    generateImage: (id, request, signal) => make(id, "images", request, signal),
+    synthesizeSpeech: (id, request, signal) => make(id, "speech", request, signal),
+  };
+}
+
+/**
+ * The backend of a server running the aiserver handler, with subscription sign-ins and server-stored API keys behind
+ * the server's proxy. Merge it with createBrowserKeys to offer browser-held keys next to the sign-ins.
+ */
+export function createServerBackend(options: ServerBackendOptions): AiBackend & MediaBackend {
+  const { base, fetch: doFetch, headers, message, call } = serverClient(options);
+  const listed = (options.providers ?? ORDER).map((p) => (typeof p === "string" ? { id: p } : p));
+  const overrides = new Map<string, Overrides>(listed.map(({ id, ...rest }) => [id, rest]));
+  const logins = new Map<string, string>();
+  const statuses = new Map<string, ServerProviderStatus>();
 
   /** the path segment of a provider of the given kind, listing the connections first when they are unknown */
   async function provider(id: string, kind?: "oauth" | "key"): Promise<string> {
@@ -151,17 +218,7 @@ export function createServerBackend(options: ServerBackendOptions): AiBackend {
     return encodeURIComponent(id);
   }
 
-  /** a chat error of the server itself gets the vendor shape the harness reads, and sign-in errors become 401 */
-  async function chatError(res: Response): Promise<Response> {
-    if (res.ok) return res;
-    const text = await res.text();
-    const e = serverError(text);
-    if (!e || !(e.flat || AUTH_CODES.test(e.code) || e.code.startsWith("oauth_"))) return new Response(text, { status: res.status, headers: res.headers });
-    const status = AUTH_CODES.test(e.code) ? 401 : res.status;
-    return new Response(JSON.stringify({ error: { code: e.code, message: message(e.code, e.message) } }), { status, headers: { "Content-Type": "application/json" } });
-  }
-
-  const backend: AiBackend = {
+  const backend: AiBackend & MediaBackend = {
     async connections() {
       const { data } = await call<StatusResponse>("GET", "/status");
       const ids = options.providers
@@ -173,18 +230,7 @@ export function createServerBackend(options: ServerBackendOptions): AiBackend {
         const st = data.providers[id];
         if (!st) continue;
         statuses.set(id, st);
-        const { hint: _hint, ...defaults } = DEFAULTS[id];
-        const { hint: _override, ...over } = overrides.get(id) ?? {};
-        const here = st.connected && st.key_match !== false;
-        const c: AiConnection = {
-          ...defaults,
-          ...over,
-          id,
-          kind: st.kind === "oauth" ? "subscription" : "key",
-          connected: here,
-          account: here ? st.email || st.account_id || undefined : undefined,
-          enabled: st.enabled,
-        };
+        const c = serverConnection(id, st, overrides.get(id));
         out.push(options.connection ? options.connection(c, st) : c);
       }
       return out;
@@ -223,6 +269,8 @@ export function createServerBackend(options: ServerBackendOptions): AiBackend {
       return data.models ?? [];
     },
 
+    ...mediaRoutes(call, (id) => provider(id)),
+
     /** the caller sends through core/sse send, which turns a failed response into an AiError */
     transport(id): ChatTransport {
       return async ({ body }, signal) => {
@@ -233,7 +281,7 @@ export function createServerBackend(options: ServerBackendOptions): AiBackend {
           body: JSON.stringify(body),
           signal,
         });
-        return chatError(res);
+        return chatError(res, message);
       };
     },
   };

@@ -18,6 +18,14 @@
 //	DELETE oauth/{provider}           204, revoking the vendor session where the vendor allows it
 //	GET    {provider}/models          {"models": [{"id", "name"}]}
 //	POST   {provider}/chat            the vendor's native request, the answer streamed back unchanged
+//	GET    {provider}/image-models    {"models": [{"id", "name"}]}
+//	POST   {provider}/images          {"model", "prompt", "size", "quality", "background"} answers {"data": [{"b64_json", "mime_type"}]}
+//	GET    {provider}/speech-models   {"models": [{"id", "name", "voices"}]}
+//	POST   {provider}/speech          {"model", "text", "voice", "instructions", "format"} answers {"data": [{"b64_json", "mime_type"}]}
+//
+// A provider without images or speech answers the media routes with 404 not_supported. Images come from the Codex
+// and Sign in with ChatGPT plans and from OpenAI and Gemini keys, speech from OpenAI and Gemini keys. Gemini speech
+// arrives as PCM and is answered as WAV.
 package aiserver
 
 import (
@@ -147,6 +155,10 @@ func New(cfg Config) *Handler {
 	handle("DELETE oauth/{provider}", h.oauthDisconnect)
 	handle("GET {provider}/models", h.models)
 	handle("POST {provider}/chat", h.chat)
+	handle("GET {provider}/image-models", h.imageModels)
+	handle("POST {provider}/images", h.images)
+	handle("GET {provider}/speech-models", h.speechModels)
+	handle("POST {provider}/speech", h.speech)
 	return h
 }
 

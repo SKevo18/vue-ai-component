@@ -1,0 +1,356 @@
+package aiserver
+
+import (
+	"cmp"
+	"context"
+	"encoding/base64"
+	"encoding/binary"
+	"errors"
+	"math"
+	"net/http"
+	"regexp"
+	"slices"
+	"strconv"
+	"strings"
+)
+
+// maxMediaBody bounds a vendor's image or audio answer.
+const maxMediaBody = 32 << 20
+
+var (
+	imageSize = regexp.MustCompile(`^(auto|\d{2,5}x\d{2,5})$`)
+	voiceName = regexp.MustCompile(`^[A-Za-z0-9_-]{1,40}$`)
+	pcmRate   = regexp.MustCompile(`rate=(\d+)`)
+)
+
+var errNotSupported = &Error{Status: http.StatusNotFound, Code: "not_supported", Message: "This provider does not offer that."}
+
+// imager is a vendor that generates images.
+type imager interface {
+	imageModels(ctx context.Context, h *Handler, c *Credential) ([]modelInfo, error)
+	generateImage(ctx context.Context, h *Handler, c *Credential, in imageRequest) (media, error)
+}
+
+// speaker is a vendor that synthesizes speech.
+type speaker interface {
+	speechModels(ctx context.Context, h *Handler, c *Credential) ([]modelInfo, error)
+	synthesizeSpeech(ctx context.Context, h *Handler, c *Credential, in speechRequest) (media, error)
+}
+
+// imageRequest is the body of POST {provider}/images. Its JSON is also the OpenAI Images API body without n.
+type imageRequest struct {
+	Model      string `json:"model"`
+	Prompt     string `json:"prompt"`
+	Size       string `json:"size,omitempty"`
+	Quality    string `json:"quality,omitempty"`
+	Background string `json:"background,omitempty"`
+}
+
+func (in *imageRequest) validate() error {
+	in.Prompt = strings.TrimSpace(in.Prompt)
+	switch {
+	case !modelID.MatchString(in.Model):
+		return errInvalid("model", "Choose an image model.")
+	case in.Prompt == "":
+		return errInvalid("prompt", "Describe the image.")
+	case in.Size != "" && !imageSize.MatchString(in.Size):
+		return errInvalid("size", "The size must look like 1024x1024.")
+	case !slices.Contains([]string{"", "low", "medium", "high", "auto"}, in.Quality):
+		return errInvalid("quality", "The quality must be low, medium, high or auto.")
+	case !slices.Contains([]string{"", "transparent", "opaque", "auto"}, in.Background):
+		return errInvalid("background", "The background must be transparent, opaque or auto.")
+	}
+	return nil
+}
+
+// speechRequest is the body of POST {provider}/speech.
+type speechRequest struct {
+	Model        string `json:"model"`
+	Text         string `json:"text"`
+	Voice        string `json:"voice,omitempty"`
+	Instructions string `json:"instructions,omitempty"`
+	Format       string `json:"format,omitempty"`
+}
+
+func (in *speechRequest) validate() error {
+	in.Text = strings.TrimSpace(in.Text)
+	switch {
+	case !modelID.MatchString(in.Model):
+		return errInvalid("model", "Choose a speech model.")
+	case in.Text == "":
+		return errInvalid("text", "Write the text to read.")
+	case in.Voice != "" && !voiceName.MatchString(in.Voice):
+		return errInvalid("voice", "Choose a voice.")
+	case !slices.Contains([]string{"", "mp3", "wav"}, in.Format):
+		return errInvalid("format", "The format must be mp3 or wav.")
+	}
+	return nil
+}
+
+// media is one generated image or recording as the routes answer it.
+type media struct {
+	B64      string `json:"b64_json"`
+	MimeType string `json:"mime_type"`
+}
+
+// mediaVendor resolves the path's provider when its vendor implements T, and the user's credential for it.
+func mediaVendor[T any](h *Handler, r *http.Request) (T, *Credential, error) {
+	var none T
+	user, err := h.cfg.User(r)
+	if err != nil {
+		return none, nil, err
+	}
+	p, err := h.provider(r, user, true)
+	if err != nil {
+		return none, nil, err
+	}
+	v, ok := vendorOf(p).(T)
+	if !ok {
+		return none, nil, errNotSupported
+	}
+	c, err := h.credential(r, user, p)
+	if err != nil {
+		return none, nil, err
+	}
+	return v, c, nil
+}
+
+// listMedia answers the model list of a vendor that implements T.
+func listMedia[T any](h *Handler, w http.ResponseWriter, r *http.Request, list func(T, context.Context, *Handler, *Credential) ([]modelInfo, error)) error {
+	v, c, err := mediaVendor[T](h, r)
+	if err != nil {
+		return err
+	}
+	models, err := list(v, r.Context(), h, c)
+	return writeModels(w, models, err)
+}
+
+// makeMedia reads and checks the request body Q, then makes the media with a vendor that implements T.
+func makeMedia[T, Q any, P interface {
+	*Q
+	validate() error
+}](h *Handler, w http.ResponseWriter, r *http.Request, produce func(T, context.Context, *Handler, *Credential, Q) (media, error)) error {
+	v, c, err := mediaVendor[T](h, r)
+	if err != nil {
+		return err
+	}
+	var in Q
+	if err := bind(r, &in); err != nil {
+		return err
+	}
+	if err := P(&in).validate(); err != nil {
+		return err
+	}
+	out, err := produce(v, r.Context(), h, c, in)
+	return writeMedia(w, out, err)
+}
+
+func (h *Handler) imageModels(w http.ResponseWriter, r *http.Request) error {
+	return listMedia(h, w, r, imager.imageModels)
+}
+
+func (h *Handler) speechModels(w http.ResponseWriter, r *http.Request) error {
+	return listMedia(h, w, r, speaker.speechModels)
+}
+
+func (h *Handler) images(w http.ResponseWriter, r *http.Request) error {
+	return makeMedia[imager, imageRequest](h, w, r, imager.generateImage)
+}
+
+func (h *Handler) speech(w http.ResponseWriter, r *http.Request) error {
+	return makeMedia[speaker, speechRequest](h, w, r, speaker.synthesizeSpeech)
+}
+
+// writeMedia answers {"data": [{"b64_json", "mime_type"}]}. A vendor's 4xx keeps its status and code, so that a
+// refused prompt or a rate limit reads as such in the browser.
+func writeMedia(w http.ResponseWriter, out media, err error) error {
+	if ge, ok := errors.AsType[*grantError](err); ok {
+		msg := cmp.Or(chatgptErrorText[ge.code], ge.message, ge.code)
+		if ge.status >= 400 && ge.status < 500 {
+			return &Error{Status: ge.status, Code: ge.code, Message: msg}
+		}
+		return errUpstream("The AI provider failed (" + ge.code + ": " + msg + ").")
+	}
+	if err != nil {
+		return err
+	}
+	return writeJSON(w, http.StatusOK, map[string][]media{"data": {out}})
+}
+
+// openaiImageRequest builds an Images API request of one image, the shape of OpenAI and of the Codex backend.
+func openaiImageRequest(ctx context.Context, endpoint string, in imageRequest) (*http.Request, error) {
+	return newJSONRequest(ctx, http.MethodPost, endpoint, struct {
+		imageRequest
+		N int `json:"n"`
+	}{in, 1})
+}
+
+// openaiImage sends an Images API request and reads {"data": [{"b64_json"}], "output_format"}.
+func openaiImage(h *Handler, req *http.Request) (media, error) {
+	var out struct {
+		Data []struct {
+			B64JSON string `json:"b64_json"`
+		} `json:"data"`
+		OutputFormat string `json:"output_format"`
+	}
+	if err := h.vendorDecode(req, &out, maxMediaBody); err != nil {
+		return media{}, err
+	}
+	if len(out.Data) == 0 || out.Data[0].B64JSON == "" {
+		return media{}, errUpstream("The AI provider returned no image.")
+	}
+	return media{B64: out.Data[0].B64JSON, MimeType: "image/" + cmp.Or(out.OutputFormat, "png")}, nil
+}
+
+var aspectRatios = []string{"1:1", "16:9", "9:16", "3:2", "2:3"}
+
+// aspectRatio is the Gemini aspect ratio nearest to a WxH size, empty for auto or no size.
+func aspectRatio(size string) string {
+	w, hgt, ok := strings.Cut(size, "x")
+	wn, werr := strconv.ParseFloat(w, 64)
+	hn, herr := strconv.ParseFloat(hgt, 64)
+	if !ok || werr != nil || herr != nil || wn <= 0 || hn <= 0 {
+		return ""
+	}
+	target := math.Log(wn / hn)
+	best, distance := "", math.Inf(1)
+	for _, ratio := range aspectRatios {
+		a, b, _ := strings.Cut(ratio, ":")
+		an, _ := strconv.ParseFloat(a, 64)
+		bn, _ := strconv.ParseFloat(b, 64)
+		if d := math.Abs(math.Log(an/bn) - target); d < distance {
+			best, distance = ratio, d
+		}
+	}
+	return best
+}
+
+func geminiContents(text string) []any {
+	return []any{map[string]any{"role": "user", "parts": []any{map[string]string{"text": text}}}}
+}
+
+func geminiImageBody(in imageRequest) map[string]any {
+	config := map[string]any{"responseModalities": []string{"IMAGE"}}
+	if ratio := aspectRatio(in.Size); ratio != "" {
+		config["imageConfig"] = map[string]string{"aspectRatio": ratio}
+	}
+	return map[string]any{"contents": geminiContents(in.Prompt), "generationConfig": config}
+}
+
+// geminiSpeechBody puts the instructions in front of the text as a style line, since Gemini has no field for them.
+func geminiSpeechBody(in speechRequest) map[string]any {
+	text := in.Text
+	if style := strings.TrimRight(strings.TrimSpace(in.Instructions), " :"); style != "" {
+		text = style + ": " + text
+	}
+	voice := map[string]any{"prebuiltVoiceConfig": map[string]string{"voiceName": cmp.Or(in.Voice, geminiVoices[0])}}
+	return map[string]any{"contents": geminiContents(text), "generationConfig": map[string]any{"responseModalities": []string{"AUDIO"}, "speechConfig": map[string]any{"voiceConfig": voice}}}
+}
+
+// geminiInline sends a generateContent request and returns its first inline data part. Without one the model's text
+// or the block reason becomes a 422.
+func geminiInline(h *Handler, req *http.Request, what string) (media, error) {
+	var out struct {
+		Candidates []struct {
+			Content struct {
+				Parts []struct {
+					Text       string `json:"text"`
+					InlineData *struct {
+						MimeType string `json:"mimeType"`
+						Data     string `json:"data"`
+					} `json:"inlineData"`
+				} `json:"parts"`
+			} `json:"content"`
+			FinishReason string `json:"finishReason"`
+		} `json:"candidates"`
+		PromptFeedback struct {
+			BlockReason string `json:"blockReason"`
+		} `json:"promptFeedback"`
+	}
+	if err := h.vendorDecode(req, &out, maxMediaBody); err != nil {
+		return media{}, err
+	}
+	var said strings.Builder
+	reason := out.PromptFeedback.BlockReason
+	if len(out.Candidates) > 0 {
+		for _, p := range out.Candidates[0].Content.Parts {
+			if p.InlineData != nil && p.InlineData.Data != "" {
+				return media{B64: p.InlineData.Data, MimeType: p.InlineData.MimeType}, nil
+			}
+			said.WriteString(p.Text)
+		}
+		reason = cmp.Or(reason, out.Candidates[0].FinishReason)
+	}
+	msg := strings.TrimSpace(said.String())
+	if msg == "" {
+		msg = "The model returned no " + what + "."
+		if reason != "" {
+			msg = "The model returned no " + what + " (" + reason + ")."
+		}
+	}
+	return media{}, &Error{Status: http.StatusUnprocessableEntity, Code: "no_" + what, Message: msg}
+}
+
+// playable wraps raw 16-bit PCM (audio/L16 or audio/pcm, as Gemini answers) in a WAV container.
+func playable(m media) (media, error) {
+	mime := strings.ToLower(m.MimeType)
+	if !strings.HasPrefix(mime, "audio/l16") && !strings.HasPrefix(mime, "audio/pcm") {
+		return m, nil
+	}
+	pcm, err := base64.StdEncoding.DecodeString(m.B64)
+	if err != nil {
+		return media{}, errUpstream("The AI provider returned unreadable audio.")
+	}
+	rate := 24000
+	if match := pcmRate.FindStringSubmatch(mime); match != nil {
+		rate, _ = strconv.Atoi(match[1])
+	}
+	return media{B64: base64.StdEncoding.EncodeToString(wav(pcm, rate)), MimeType: "audio/wav"}, nil
+}
+
+// wav is a mono 16-bit little-endian PCM WAV file.
+func wav(pcm []byte, rate int) []byte {
+	out := make([]byte, 0, 44+len(pcm))
+	out = append(out, "RIFF"...)
+	out = binary.LittleEndian.AppendUint32(out, uint32(36+len(pcm)))
+	out = append(out, "WAVEfmt "...)
+	out = binary.LittleEndian.AppendUint32(out, 16)
+	out = binary.LittleEndian.AppendUint16(out, 1)
+	out = binary.LittleEndian.AppendUint16(out, 1)
+	out = binary.LittleEndian.AppendUint32(out, uint32(rate))
+	out = binary.LittleEndian.AppendUint32(out, uint32(rate*2))
+	out = binary.LittleEndian.AppendUint16(out, 2)
+	out = binary.LittleEndian.AppendUint16(out, 16)
+	out = append(out, "data"...)
+	out = binary.LittleEndian.AppendUint32(out, uint32(len(pcm)))
+	return append(out, pcm...)
+}
+
+var (
+	openaiVoices     = []string{"marin", "alloy", "ash", "ballad", "cedar", "coral", "echo", "fable", "nova", "onyx", "sage", "shimmer", "verse"}
+	openaiTTS1Voices = []string{"alloy", "ash", "coral", "echo", "fable", "nova", "onyx", "sage", "shimmer"}
+	geminiVoices     = []string{
+		"Kore", "Zephyr", "Puck", "Charon", "Fenrir", "Leda", "Orus", "Aoede", "Callirrhoe", "Autonoe", "Enceladus", "Iapetus", "Umbriel", "Algieba", "Despina",
+		"Erinome", "Algenib", "Rasalgethi", "Laomedeia", "Achernar", "Alnilam", "Schedar", "Gacrux", "Pulcherrima", "Achird", "Zubenelgenubi", "Vindemiatrix",
+		"Sadachbia", "Sadaltager", "Sulafat",
+	}
+)
+
+// openaiSpeechVoices are the voices of an OpenAI speech model. tts-1 and tts-1-hd know only the older ones.
+func openaiSpeechVoices(model string) []string {
+	if strings.HasPrefix(model, "tts-1") {
+		return openaiTTS1Voices
+	}
+	return openaiVoices
+}
+
+// geminiKind tells the generateContent models apart by their ids.
+func geminiKind(id string) string {
+	switch {
+	case strings.Contains(id, "tts"):
+		return "speech"
+	case strings.Contains(id, "image"):
+		return "image"
+	}
+	return "chat"
+}

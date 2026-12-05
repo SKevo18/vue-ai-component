@@ -79,6 +79,45 @@ const backend = mergeBackends(createServerBackend({ baseUrl: "/api/ai" }), creat
 
 `aiservertest` has fake vendors for the app's own tests.
 
+## Images and speech
+
+A backend may make images and speech next to chat. The settings show an image model and a speech model with its voice next to the chat model, kept in the preferences. By default each is the first connected connection that lists such models, and both can be turned off.
+
+```ts
+interface AiBackend {
+  // ...
+  imageModels?(id: string, signal?: AbortSignal): Promise<AiModel[]>; // empty when the connection makes no images
+  generateImage?(id: string, request: { model: string; prompt: string; size: string /* WxH */; quality?: "low" | "medium" | "high" | "auto"; background?: "transparent" | "opaque" | "auto" }, signal?: AbortSignal): Promise<{ data: string /* base64 */; mimeType: string }>;
+  speechModels?(id: string, signal?: AbortSignal): Promise<AiModel[]>; // each with `voices`, the default first
+  synthesizeSpeech?(id: string, request: { model: string; text: string; voice?: string; instructions?: string; format?: "mp3" | "wav" }, signal?: AbortSignal): Promise<{ data: string; mimeType: string }>;
+}
+```
+
+`createBrowserKeys` makes images with an OpenAI key (`gpt-image-*` models, `/v1/images/generations`) or a Gemini key (generateContent models with `image` in the id, the size mapped to the nearest of 1:1, 16:9, 9:16, 3:2 and 2:3). It speaks with an OpenAI key (the `tts` models, MP3 from `/v1/audio/speech`, `instructions` only for the gpt-4o voices) or a Gemini key (models with `tts` in the id, the instructions put in front of the text as a style line, the PCM answer wrapped as WAV). Anthropic keys make neither. A custom backend may answer raw `audio/L16` PCM, which the harness wraps as WAV too.
+
+`createServerBackend` calls these aiserver routes, which answer `{"data": [{"b64_json", "mime_type"}]}`:
+
+```
+GET  {provider}/image-models   {"models": [{"id", "name"}]}
+POST {provider}/images         {"model", "prompt", "size", "quality", "background"}
+GET  {provider}/speech-models  {"models": [{"id", "name", "voices"}]}
+POST {provider}/speech         {"model", "text", "voice", "instructions", "format"}
+```
+
+The Codex sign-in makes images with `gpt-image-2` through the ChatGPT backend's Codex images endpoint, Sign in with ChatGPT through the Images API with its plan token, and server-stored OpenAI and Gemini keys like the browser keys do. Speech needs an OpenAI or Gemini key. A provider without the feature answers 404 `not_supported`, which the browser reads as no models. Vendor refusals keep their status and code, so a blocked prompt or a rate limit reads as such.
+
+While an image model is chosen, the model gets the `generate_image` tool (`prompt`, `size`: `square` | `landscape` | `portrait`, `background`: `opaque` | `transparent`). It runs without asking, saves the image as a chat attachment (`attachment://...`, also in `ctx.files()` for `run_code` and the app's tools), returns the URI with the image, and the chat shows it in the tool call. A click opens it full size with a download button. An app or MCP tool of the same name replaces it.
+
+Apps call the same models outside chats:
+
+```ts
+ai.imagesReady; // an image model is chosen and its connection connected
+const { blob, mimeType, model } = await ai.generateImage("A lighthouse at dusk", { size: "landscape" }); // 1536x1024, square 1024x1024, portrait 1024x1536
+ai.speechReady;
+ai.speechVoices; // of the chosen speech model
+const narration = await ai.synthesizeSpeech("Welcome to the lesson.", { voice: "marin", instructions: "calm and friendly" }); // { blob, mimeType, model, voice }
+```
+
 ## License
 
 MIT

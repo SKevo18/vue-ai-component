@@ -1,15 +1,17 @@
 <script setup lang="ts">
-import { ArrowUp, AtSign, Paperclip, ShieldCheck, Square } from "@lucide/vue";
+import { ArrowUp, AtSign, Paperclip, ShieldCheck, Square, X } from "@lucide/vue";
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from "vue";
 import type { Ai } from "../ai";
 import { PASTE_ATTACHMENT_THRESHOLD } from "../core/attachments";
 import type { ResourceRef } from "../core/entries";
 import { openSteps } from "../core/plan";
 import { useAiInstance } from "../ui/composables";
+import { besideCaret, charBeside, deleteRange, dropToken, endRange, fill, insertNodes, insertText, isToken, pendingTokens, rangeAtPoint, rangeBack, rangeIn, replaceToken, select, serialize, textBefore, tokens } from "../ui/editor";
 import { compactNumber, toolList, usageText } from "../ui/labels";
-import { vTooltip } from "../ui/tooltip";
-import AiChips from "./AiChips.vue";
+import { pendingElement, refElement, refOf, splitRefs } from "../ui/refs";
+import { hideTooltip, showTooltip, vTooltip } from "../ui/tooltip";
 import AiPlan from "./AiPlan.vue";
+import AiRef from "./AiRef.vue";
 import AiResourcePicker from "./AiResourcePicker.vue";
 import AiSwitch from "./AiSwitch.vue";
 
@@ -23,17 +25,27 @@ const ai = useAiInstance(props);
 const t = ai.t;
 const state = ai.state;
 
-const area = ref<HTMLTextAreaElement | null>(null);
+const form = ref<HTMLFormElement | null>(null);
+const editor = ref<HTMLDivElement | null>(null);
 const box = ref<HTMLElement | null>(null);
 const files = ref<HTMLInputElement | null>(null);
 const picker = ref<InstanceType<typeof AiResourcePicker> | null>(null);
 const pickerOpen = ref(false);
 const query = ref("");
+/** the draft the field shows */
+let shown = "";
+/** the caret when the field last looked for a mention, for picks made with the pointer */
+let caret: Range | null = null;
+/** how many characters before the caret the mention takes, or null without one */
 let mention: number | null = null;
 let inserted = false;
 
 const plan = computed(() => (ai.plan && openSteps(ai.plan).length ? ai.plan : null));
 const canSend = computed(() => ai.ready && !state.running && !!state.draft.trim() && !state.adding.length);
+const placeholder = computed(() => (ai.ready ? t("placeholder") : t("placeholderOff")));
+const empty = computed(() => !state.draft && !state.adding.length);
+/** what the app has open, which goes with the next message without standing in its text */
+const context = computed(() => ai.chips.filter((c) => !state.attached.some((r) => r.uri === c.uri)));
 const chatAuto = computed({ get: () => state.chatAutoApprove || state.preferences.autoApproveWrites, set: (v: boolean) => ai.setChatAutoApprove(v) });
 const allowedTools = computed(() => (state.allowedTools.length ? toolList(state.allowedTools, t, ai.locale(), state.toolTitles) : ""));
 const tokenUsage = computed(() => state.entries.reduce((total, entry) => {
@@ -56,26 +68,120 @@ onBeforeUnmount(() => {
   flush();
 });
 
-function resize() {
-  const el = area.value;
-  if (!el) return;
-  el.style.height = "auto";
-  el.style.height = `${el.scrollHeight + 2}px`;
+function commit(root: HTMLElement) {
+  shown = serialize(root);
+  state.draft = shown;
+}
+
+/** After an edit by the user, the attached resources follow the tokens. Removed ones detach and ones undo brought back attach again. */
+function edited() {
+  const root = editor.value;
+  if (!root) return;
+  commit(root);
+  const present = tokens(root);
+  const uris = new Set(present.map((el) => el.dataset.uri));
+  for (const r of [...state.attached]) if (!uris.has(r.uri)) ai.detach(r.uri);
+  for (const el of present) {
+    const restored = refOf(el);
+    if (restored && !state.attached.some((r) => r.uri === restored.uri)) ai.attach(restored);
+  }
+  detectMention();
+}
+
+/** Puts a token in place of `range`, with a space on each side where text would touch it. */
+function place(range: Range, el: HTMLElement, moveCaret: boolean) {
+  const end = range.cloneRange();
+  end.collapse(false);
+  const before = charBeside(range, true);
+  const nodes: Node[] = [el];
+  if (before && !/\s/.test(before)) nodes.unshift(document.createTextNode(" "));
+  if (!/\s/.test(charBeside(end, false))) nodes.push(document.createTextNode(" "));
+  insertNodes(range, nodes, moveCaret);
+}
+
+/** Adds a token from outside the field at the caret while the composer has focus, else at the end. */
+function placeOutside(root: HTMLElement, el: HTMLElement, atEnd: boolean) {
+  const active = document.activeElement;
+  const range = atEnd || !active || !form.value?.contains(active) ? null : rangeIn(root);
+  place(range ?? endRange(root), el, range !== null);
+}
+
+function dropDetached(root: HTMLElement): boolean {
+  let changed = false;
+  for (const el of tokens(root)) {
+    if (state.attached.some((r) => r.uri === el.dataset.uri)) continue;
+    dropToken(el);
+    changed = true;
+  }
+  return changed;
+}
+
+/** Adds a token for each attached resource the field lacks, in place of the placeholder of its upload when it has one. */
+function addAttached(root: HTMLElement, atEnd: boolean): boolean {
+  const present = new Set(tokens(root).map((el) => el.dataset.uri));
+  let changed = false;
+  for (const r of state.attached) {
+    if (present.has(r.uri)) continue;
+    present.add(r.uri);
+    changed = true;
+    // an upload leaves `adding` in the same update that attaches it, so its placeholder is one too many
+    const placeholders = pendingTokens(root).filter((el) => el.dataset.name === r.label);
+    const finished = placeholders.length > state.adding.filter((name) => name === r.label).length ? placeholders[0] : undefined;
+    if (finished) replaceToken(finished, refElement(r));
+    else placeOutside(root, refElement(r), atEnd);
+  }
+  return changed;
+}
+
+/** Shows a placeholder for each file being added and drops those of files that failed. */
+function matchAdding(root: HTMLElement, atEnd: boolean): boolean {
+  const wanted = [...state.adding];
+  let changed = false;
+  for (const el of pendingTokens(root)) {
+    const i = wanted.indexOf(el.dataset.name ?? "");
+    if (i >= 0) wanted.splice(i, 1);
+    else {
+      dropToken(el);
+      changed = true;
+    }
+  }
+  for (const name of wanted) {
+    placeOutside(root, pendingElement(name, t("attachments.adding", { name })), atEnd);
+    changed = true;
+  }
+  return changed;
+}
+
+/** Brings the field in line with the draft, the attached resources and the files being added after changes from outside it. */
+function sync() {
+  const root = editor.value;
+  if (!root) return;
+  const rendered = state.draft !== shown;
+  if (rendered) {
+    fill(root, splitRefs(state.draft, state.attached).map((part) => (typeof part === "string" ? part : refElement(part))));
+    shown = state.draft;
+  }
+  let changed = dropDetached(root);
+  changed = addAttached(root, rendered) || changed;
+  changed = matchAdding(root, rendered) || changed;
+  if (changed) commit(root);
+  if (rendered && document.activeElement === root) select(endRange(root));
 }
 
 function detectMention() {
-  const el = area.value;
-  if (!el) return;
-  const before = el.value.slice(0, el.selectionStart);
-  const at = /(?:^|\s)@([^\s@]*)$/.exec(before);
-  const uri = /(?:^|\s)([a-z][a-z0-9+.-]*:\/\/\S*)$/i.exec(before);
-  if (at) {
-    mention = before.length - at[1]!.length - 1;
-    query.value = at[1]!;
+  const root = editor.value;
+  const range = root && rangeIn(root);
+  if (range) caret = range.cloneRange();
+  const before = range?.collapsed ? textBefore(range) : "";
+  const at = /(?:^|\s)@([^\s@]*)$/.exec(before)?.[1];
+  const uri = /(?:^|\s)([a-z][a-z0-9+.-]*:\/\/\S*)$/i.exec(before)?.[1];
+  if (at !== undefined) {
+    mention = at.length + 1;
+    query.value = at;
     pickerOpen.value = true;
-  } else if (uri && !/^https?:/i.test(uri[1]!)) {
-    mention = before.length - uri[1]!.length;
-    query.value = uri[1]!;
+  } else if (uri !== undefined && !/^https?:/i.test(uri)) {
+    mention = uri.length;
+    query.value = uri;
     pickerOpen.value = true;
   } else if (mention !== null) {
     pickerOpen.value = false;
@@ -83,58 +189,45 @@ function detectMention() {
   }
 }
 
-function onInput() {
-  resize();
-  detectMention();
-}
-
-function pick(ref: ResourceRef) {
-  const el = area.value;
-  if (el && mention !== null) {
-    const end = el.selectionStart;
-    const tail = state.draft.slice(end);
-    const replacement = ref.uri + (tail && /^\s/.test(tail) ? "" : " ");
-    state.draft = state.draft.slice(0, mention) + replacement + tail;
-    const caret = mention + replacement.length;
-    void nextTick(() => {
-      el.setSelectionRange(caret, caret);
-      resize();
-    });
-  }
+function pick(item: ResourceRef) {
+  const root = editor.value;
+  // rendering a token's icon flushes pending watchers, so the token exists before anything attaches
+  const el = root && mention !== null ? refElement(item) : null;
+  const at = root && (rangeIn(root) ?? caret);
+  if (root && el && at && mention !== null) {
+    root.focus();
+    place(rangeBack(at, mention), el, true);
+    edited();
+  } else ai.attach(item);
   mention = null;
-  ai.attach(ref);
-  el?.focus();
 }
 
 function openPicker() {
-  const el = area.value;
-  if (!el) return;
+  const root = editor.value;
+  if (!root) return;
   if (pickerOpen.value) {
     pickerOpen.value = false;
-    el.focus();
+    root.focus();
     return;
   }
-  const start = el.selectionStart;
-  const before = state.draft.slice(0, start);
-  const insert = before && !/\s$/.test(before) ? " @" : "@";
-  state.draft = before + insert + state.draft.slice(el.selectionEnd);
-  const caret = start + insert.length;
+  const range = (rangeIn(root) ?? endRange(root)).cloneRange();
+  const before = charBeside(range, true);
+  root.focus();
+  insertText(range, before && !/\s/.test(before) ? " @" : "@");
   inserted = true;
-  void nextTick(() => {
-    el.focus();
-    el.setSelectionRange(caret, caret);
-    detectMention();
-  });
+  edited();
 }
 
 watch(pickerOpen, (open) => {
   if (open || !inserted) return;
   inserted = false;
-  if (mention === null || state.draft[mention] !== "@") return;
-  const at = mention;
+  const root = editor.value;
+  const range = root && (rangeIn(root) ?? caret);
+  const length = mention;
   mention = null;
-  state.draft = state.draft.slice(0, at) + state.draft.slice(at + 1 + query.value.length);
-  void nextTick(() => area.value?.setSelectionRange(at, at));
+  if (!range || length === null || !textBefore(range).endsWith(`@${query.value}`)) return;
+  deleteRange(rangeBack(range, length));
+  edited();
 });
 
 function send() {
@@ -145,16 +238,30 @@ function send() {
   void ai.send();
 }
 
-function focusEnd() {
-  const el = area.value;
-  if (!el) return;
-  el.focus();
-  el.setSelectionRange(el.value.length, el.value.length);
+function focusEnd(options?: FocusOptions) {
+  const root = editor.value;
+  if (!root) return;
+  root.focus(options);
+  select(endRange(root));
 }
 watch(
   () => state.focusRequest,
   () => nextTick(focusEnd),
 );
+
+/** Deletes the token next to the caret as a whole, as one step the browser can undo. */
+function removeToken(backwards: boolean): boolean {
+  const root = editor.value;
+  const range = root && rangeIn(root);
+  if (!range?.collapsed) return false;
+  const node = besideCaret(range, backwards);
+  if (!isToken(node)) return false;
+  const whole = document.createRange();
+  whole.selectNode(node);
+  deleteRange(whole);
+  edited();
+  return true;
+}
 
 function onKey(e: KeyboardEvent) {
   if (e.isComposing) return;
@@ -170,40 +277,65 @@ function onKey(e: KeyboardEvent) {
       e.preventDefault();
       ai.stop();
     } else if (!state.draft) emit("escape");
+  } else if ((e.key === "Backspace" || e.key === "Delete") && removeToken(e.key === "Backspace")) e.preventDefault();
+}
+
+function onBeforeInput(e: InputEvent) {
+  // the field holds plain text, so bold and the like do nothing
+  if (e.inputType.startsWith("format")) e.preventDefault();
+  else if (e.inputType === "insertParagraph" && !e.isComposing) {
+    // keyboards that send no Enter key still send the message
+    e.preventDefault();
+    send();
   }
 }
 
+function pasteLong(range: Range, text: string) {
+  if (!range.collapsed) {
+    deleteRange(range);
+    edited();
+  }
+  void ai.attachText(text, "pasted-text.txt").then((attached) => {
+    if (!attached) return;
+    pasteNotice.value = true;
+    clearTimeout(pasteTimer);
+    pasteTimer = setTimeout(() => {
+      pasteNotice.value = false;
+    }, 5000);
+  });
+}
+
 function onPaste(e: ClipboardEvent) {
-  const list = [...(e.clipboardData?.files ?? [])];
+  e.preventDefault();
+  const data = e.clipboardData;
+  const root = editor.value;
+  if (!data || !root) return;
+  const list = [...data.files];
   if (list.length) {
-    e.preventDefault();
     void ai.attachFiles(list);
     return;
   }
-  const text = e.clipboardData?.getData("text/plain") ?? "";
-  if (text.length > PASTE_ATTACHMENT_THRESHOLD) {
-    e.preventDefault();
-    const el = area.value;
-    const start = el?.selectionStart ?? state.draft.length;
-    const end = el?.selectionEnd ?? start;
-    const original = state.draft;
-    void ai.attachText(text, "pasted-text.txt").then((ref) => {
-      if (!ref) return;
-      const at = state.draft === original ? start : el?.selectionStart ?? state.draft.length;
-      const to = state.draft === original ? end : el?.selectionEnd ?? at;
-      const before = state.draft.slice(0, at);
-      const after = state.draft.slice(to);
-      const reference = (before && !/\s$/.test(before) ? " " : "") + ref.uri + (after && /^\s/.test(after) ? "" : " ");
-      state.draft = before + reference + after;
-      pasteNotice.value = true;
-      clearTimeout(pasteTimer);
-      pasteTimer = setTimeout(() => { pasteNotice.value = false; }, 5000);
-      void nextTick(() => {
-        el?.setSelectionRange(at + reference.length, at + reference.length);
-        resize();
-      });
-    });
+  const text = data.getData("text/plain");
+  const range = (rangeIn(root) ?? endRange(root)).cloneRange();
+  if (text.length > PASTE_ATTACHMENT_THRESHOLD) pasteLong(range, text);
+  else if (text) {
+    insertText(range, text.replaceAll("\r\n", "\n"));
+    edited();
   }
+}
+
+/** Copies the selection as the draft would have it, with the URIs of its tokens. */
+function onCopy(e: ClipboardEvent, cut: boolean) {
+  const root = editor.value;
+  const range = root && rangeIn(root);
+  if (!range || range.collapsed || !e.clipboardData) return;
+  const holder = document.createElement("div");
+  holder.append(range.cloneContents());
+  e.clipboardData.setData("text/plain", serialize(holder));
+  e.preventDefault();
+  if (!cut) return;
+  deleteRange(range.cloneRange());
+  edited();
 }
 
 function onFiles() {
@@ -214,59 +346,102 @@ function onFiles() {
 
 function onDrop(e: DragEvent) {
   const list = [...(e.dataTransfer?.files ?? [])];
-  if (!list.length) return;
+  if (list.length) {
+    e.preventDefault();
+    e.stopPropagation();
+    void ai.attachFiles(list);
+    return;
+  }
+  const root = editor.value;
+  const text = e.dataTransfer?.getData("text/plain");
+  if (!root || !text || !(e.target instanceof Node) || !root.contains(e.target)) return;
+  // dropped text arrives as plain text, never as markup
   e.preventDefault();
-  e.stopPropagation();
-  void ai.attachFiles(list);
+  const range = rangeAtPoint(root, e.clientX, e.clientY) ?? endRange(root);
+  root.focus();
+  insertText(range, text.replaceAll("\r\n", "\n"));
+  edited();
 }
 
-watch(() => state.draft, () => nextTick(resize));
+function tokenAt(target: EventTarget | null): HTMLElement | null {
+  const el = target instanceof Element ? target.closest<HTMLElement>(".ai-ref[data-uri]") : null;
+  return el && editor.value?.contains(el) ? el : null;
+}
+
+function onClick(e: MouseEvent) {
+  const uri = tokenAt(e.target)?.dataset.uri;
+  if (!uri) {
+    detectMention();
+    return;
+  }
+  hideTooltip();
+  ai.openResource(uri);
+}
+
+function onPointerOver(e: PointerEvent) {
+  const el = tokenAt(e.target);
+  if (el?.dataset.uri && e.pointerType !== "touch" && tokenAt(e.relatedTarget) !== el) showTooltip(el, el.dataset.uri);
+}
+
+function onPointerOut(e: PointerEvent) {
+  const el = tokenAt(e.target);
+  if (el && tokenAt(e.relatedTarget) !== el) hideTooltip();
+}
+
+watch([() => state.draft, () => state.attached.map((r) => r.uri).join("\n"), () => state.adding.join("\n")], sync);
 onMounted(() => {
-  resize();
+  sync();
   window.addEventListener("pagehide", flush);
-  if (props.autofocus) area.value?.focus({ preventScroll: true });
+  if (props.autofocus) focusEnd({ preventScroll: true });
 });
 
 defineExpose({ focus: focusEnd, openPicker });
 </script>
 
 <template>
-  <form class="ai-composer" @submit.prevent="send" @dragover.prevent @drop="onDrop">
+  <form ref="form" class="ai-composer" @submit.prevent="send" @dragover.prevent @drop="onDrop">
     <div v-if="allowedTools" class="ai-allowed" role="note">
       <ShieldCheck class="ai-allowed-icon" />
       <span class="ai-allowed-text">{{ t("allowedTools", { tools: allowedTools }) }}</span>
       <button type="button" class="ai-btn ai-ghost ai-sm" @click="ai.resetAllowedTools()">{{ t("resetAllowedTools") }}</button>
     </div>
-    <div v-if="plan || ai.chips.length || state.adding.length || state.attachError || pasteNotice" class="ai-composer-top">
+    <div v-if="plan || state.attachError || pasteNotice" class="ai-composer-top">
       <AiPlan v-if="plan" :plan="plan" :t="t" />
-      <div v-if="ai.chips.length || state.adding.length" class="ai-chips">
-        <AiChips :items="ai.chips" :t="t" removable @open="(c) => ai.openResource(c.uri)" @remove="(c) => ai.detach(c.uri)" />
-        <span v-for="(name, i) in state.adding" :key="`adding-${i}`" class="ai-chip ai-chip-adding">
-          <span class="ai-spinner" />
-          <span class="ai-truncate">{{ t("attachments.adding", { name }) }}</span>
-        </span>
-      </div>
       <div v-if="state.attachError" class="ai-attach-error">{{ state.attachError }}</div>
       <div v-if="pasteNotice" class="ai-paste-notice" role="status">{{ t("pastedNotice") }}</div>
     </div>
-    <div ref="box" class="ai-input-box" @click.self="area?.focus()">
-      <textarea
-        ref="area"
-        v-model="state.draft"
-        rows="1"
-        class="ai-textarea"
-        :placeholder="ai.ready ? t('placeholder') : t('placeholderOff')"
+    <div ref="box" class="ai-input-box" @click.self="focusEnd()">
+      <div
+        ref="editor"
+        class="ai-textarea ai-editor"
+        :class="{ 'ai-editor-empty': empty }"
+        role="textbox"
+        aria-multiline="true"
         :aria-label="t('placeholder')"
-        :disabled="!ai.ready"
+        :aria-placeholder="placeholder"
+        :aria-disabled="ai.ready ? undefined : 'true'"
+        :data-placeholder="placeholder"
+        :contenteditable="ai.ready ? 'true' : 'false'"
         enterkeyhint="send"
-        @input="onInput"
-        @click="detectMention"
+        @beforeinput="onBeforeInput"
+        @input="edited"
         @keydown="onKey"
+        @click="onClick"
+        @mousedown="tokenAt($event.target) && $event.preventDefault()"
         @paste="onPaste"
+        @copy="onCopy($event, false)"
+        @cut="onCopy($event, true)"
+        @dragstart.prevent
+        @pointerover="onPointerOver"
+        @pointerout="onPointerOut"
       />
       <div class="ai-input-row">
         <button v-tooltip="t('attach')" type="button" class="ai-icon-btn ai-sm" :disabled="!ai.ready" @click="files?.click()"><Paperclip /></button>
         <button v-tooltip="t('mention')" type="button" class="ai-icon-btn ai-sm" :aria-pressed="pickerOpen" :disabled="!ai.ready" @click="openPicker"><AtSign /></button>
+        <span v-for="c in context" :key="c.uri" class="ai-context">
+          <AiRef :item="c" @click="ai.openResource(c.uri)" />
+          <button v-tooltip="t('remove')" type="button" class="ai-context-remove" @click="ai.detach(c.uri)"><X /></button>
+        </span>
         <span v-if="tokenTotal" v-tooltip="usageText(tokenUsage, t, ai.locale())" class="ai-token-total">{{ t("tokenTotal", { count: compactNumber(tokenTotal, ai.locale()) }) }}</span>
         <span class="ai-spacer" />
         <AiSwitch v-model="chatAuto" v-tooltip="t('autoApproveHint')" class="ai-auto" :disabled="state.preferences.autoApproveWrites">
@@ -297,22 +472,6 @@ defineExpose({ focus: focusEnd, openPicker });
   min-height: 0;
   overflow-y: auto;
   overscroll-behavior: contain;
-}
-.ai-chips {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 4px;
-}
-.ai-chips .ai-chip {
-  max-width: 220px;
-}
-.ai-chip-adding {
-  padding-right: 8px;
-  color: var(--vc-fg-muted);
-}
-.ai-chip-adding .ai-spinner {
-  width: 11px;
-  height: 11px;
 }
 .ai-attach-error {
   color: var(--vc-danger);
@@ -382,8 +541,25 @@ defineExpose({ focus: focusEnd, openPicker });
   outline: none;
   overflow-y: auto;
 }
-.ai-textarea::placeholder {
+.ai-editor {
+  position: relative;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  user-select: text;
+  -webkit-user-select: text;
+}
+.ai-editor[contenteditable="false"] {
+  cursor: default;
+}
+.ai-editor-empty::before {
+  content: attr(data-placeholder);
+  position: absolute;
+  max-width: calc(100% - 22px);
+  overflow: hidden;
   color: var(--vc-fg-faint);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  pointer-events: none;
 }
 .ai-input-row {
   display: flex;
@@ -392,6 +568,43 @@ defineExpose({ focus: focusEnd, openPicker });
   min-width: 0;
   padding: 2px 5px 5px;
   cursor: default;
+}
+.ai-context {
+  display: inline-flex;
+  flex: 0 1 auto;
+  align-items: center;
+  min-width: 0;
+  max-width: 45%;
+  margin-left: 2px;
+}
+.ai-context .ai-chip.ai-ref {
+  min-width: 0;
+  max-width: 100%;
+  border-radius: 5px 0 0 5px;
+  margin: 0;
+}
+.ai-context-remove {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  width: 18px;
+  height: 1.45em;
+  padding: 0;
+  border: 0;
+  border-radius: 0 5px 5px 0;
+  background: var(--vc-bg-muted);
+  color: var(--vc-fg-muted);
+  font-size: 12px;
+  cursor: pointer;
+}
+.ai-context-remove:hover {
+  background: var(--vc-bg-active);
+  color: var(--vc-fg-strong);
+}
+.ai-context-remove svg {
+  width: 11px;
+  height: 11px;
 }
 .ai-spacer {
   flex: 1;

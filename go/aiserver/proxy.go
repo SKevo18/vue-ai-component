@@ -25,6 +25,11 @@ func (h *Handler) models(w http.ResponseWriter, r *http.Request) error {
 		return err
 	}
 	list, err := vendorOf(p).models(r.Context(), h, c)
+	return writeModels(w, list, err)
+}
+
+// writeModels answers {"models": list}. A vendor's refusal becomes a 502 naming its code.
+func writeModels(w http.ResponseWriter, list []modelInfo, err error) error {
 	if ge, ok := errors.AsType[*grantError](err); ok {
 		return errUpstream("The model list failed (" + ge.code + ": " + ge.message + ").")
 	}

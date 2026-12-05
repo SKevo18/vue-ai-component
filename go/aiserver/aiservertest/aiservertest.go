@@ -167,7 +167,7 @@ func (f *Vendors) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		writeJSON(w, 200, issue(codexJWT("acct-1", "Al@Example.com")))
-	case "/codex/models", "/codex/responses":
+	case "/codex/models", "/codex/responses", "/codex/images/generations":
 		f.LastReq = r.Clone(r.Context())
 		originator := r.Header.Get("originator")
 		if r.Header.Get("Authorization") != "Bearer "+f.Access || r.Header.Get("chatgpt-account-id") != "acct-1" || originator == "" || (f.Originator != "" && originator != f.Originator) {
@@ -179,6 +179,10 @@ func (f *Vendors) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		f.LastBody = body
+		if r.URL.Path == "/codex/images/generations" {
+			images(w, body)
+			return
+		}
 		w.Header().Set("Content-Type", "text/event-stream")
 		_, _ = w.Write([]byte("data: {\"type\":\"response.output_text.delta\",\"delta\":\"hi\"}\n\n"))
 	case "/v1/oauth/token":
@@ -330,13 +334,25 @@ func (f *Keys) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			{"id": "text-embedding-3-small", "created": 300},
 			{"id": "gpt-image-1", "created": 300},
 			{"id": "dall-e-3", "created": 10},
+			{"id": "tts-1", "created": 50},
+			{"id": "gpt-4o-mini-tts", "created": 40},
+			{"id": "tts-1-hd", "created": 60},
 		}})
 	case r.URL.Path == "/v1beta/models":
 		writeJSON(w, 200, map[string]any{"models": []map[string]any{
 			{"name": "models/gemini-2.5-flash", "displayName": "Gemini 2.5 Flash", "supportedGenerationMethods": []string{"generateContent", "countTokens"}},
 			{"name": "models/gemini-3-pro", "displayName": "Gemini 3 Pro", "supportedGenerationMethods": []string{"generateContent"}},
 			{"name": "models/text-embedding-004", "supportedGenerationMethods": []string{"embedContent"}},
+			{"name": "models/gemini-2.5-flash-image", "displayName": "Nano Banana", "supportedGenerationMethods": []string{"generateContent"}},
+			{"name": "models/gemini-2.5-flash-preview-tts", "displayName": "Flash TTS", "supportedGenerationMethods": []string{"generateContent"}},
 		}})
+	case r.URL.Path == "/v1/images/generations":
+		images(w, f.Body)
+	case r.URL.Path == "/v1/audio/speech":
+		w.Header().Set("Content-Type", "audio/mpeg")
+		_, _ = w.Write([]byte(Speech))
+	case strings.HasSuffix(r.URL.Path, ":generateContent"):
+		generateContent(w, f.Body)
 	case strings.Contains(string(f.Body), `"fail"`):
 		writeJSON(w, http.StatusTooManyRequests, map[string]any{"error": map[string]string{"type": "rate_limit_error", "message": "slow down"}})
 	default:
@@ -449,6 +465,13 @@ func (f *Issuer) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		writeJSON(w, 200, map[string]any{"models": []map[string]string{{"slug": "gpt-foo", "display_name": "GPT Foo", "visibility": "list"}, {"slug": "gpt-hidden", "display_name": "Hidden", "visibility": "hidden"}}})
+	case "/v1/images/generations":
+		f.LastAuth = r.Header.Get("Authorization")
+		if f.LastAuth != "Bearer "+f.Access {
+			writeJSON(w, http.StatusUnauthorized, map[string]string{"detail": "bad token"})
+			return
+		}
+		images(w, nil)
 	case "/v1/responses":
 		f.LastAuth = r.Header.Get("Authorization")
 		f.LastResp, _ = io.ReadAll(r.Body)
@@ -472,4 +495,33 @@ func (f *Issuer) idToken(aud string) string {
 	sum := sha256.Sum256([]byte(head + "." + claims))
 	sig, _ := rsa.SignPKCS1v15(rand.Reader, f.key, crypto.SHA256, sum[:])
 	return head + "." + claims + "." + base64.RawURLEncoding.EncodeToString(sig)
+}
+
+// The fake media. Every fake images endpoint answers Image (base64), the OpenAI speech endpoint the bytes of Speech
+// and the Gemini speech one the base64 PCM samples of PCM.
+const (
+	Image  = "ZmFrZS1pbWFnZQ=="
+	Speech = "fake-mp3"
+	PCM    = "AQIDBA=="
+)
+
+// images answers an Images API request. A prompt with "forbidden" is refused like OpenAI's moderation does.
+func images(w http.ResponseWriter, body []byte) {
+	if strings.Contains(string(body), "forbidden") {
+		writeJSON(w, http.StatusBadRequest, map[string]any{"error": map[string]string{"code": "moderation_blocked", "message": "The prompt was blocked."}})
+		return
+	}
+	writeJSON(w, 200, map[string]any{"created": 1, "data": []map[string]string{{"b64_json": Image}}})
+}
+
+// generateContent answers a Gemini image or speech request. A prompt with "refuse" gets text and no media.
+func generateContent(w http.ResponseWriter, body []byte) {
+	part := map[string]any{"inlineData": map[string]string{"mimeType": "image/png", "data": Image}}
+	if strings.Contains(string(body), `"AUDIO"`) {
+		part = map[string]any{"inlineData": map[string]string{"mimeType": "audio/L16;codec=pcm;rate=24000", "data": PCM}}
+	}
+	if strings.Contains(string(body), "refuse") {
+		part = map[string]any{"text": "I cannot draw that."}
+	}
+	writeJSON(w, 200, map[string]any{"candidates": []map[string]any{{"content": map[string]any{"parts": []any{part}}, "finishReason": "STOP"}}})
 }

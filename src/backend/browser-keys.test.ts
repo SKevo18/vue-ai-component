@@ -115,3 +115,102 @@ describe("mergeBackends failures", () => {
     await expect(mergeBackends(down, down).connections()).rejects.toThrow("Server down");
   });
 });
+
+describe("browser key media", () => {
+  function keysWith(answer: (url: string) => Response) {
+    const storage = memoryStorage();
+    for (const p of ["openai", "anthropic", "gemini"]) storage.setItem(`ai:key:${p}`, `key-${p}`);
+    const calls: { url: string; init: RequestInit }[] = [];
+    const fetch = vi.fn<typeof globalThis.fetch>(async (input, init) => {
+      calls.push({ url: String(input), init: init ?? {} });
+      return answer(String(input));
+    });
+    return { keys: createBrowserKeys({ storage, fetch }), calls };
+  }
+  const sent = (call: { init: RequestInit } | undefined) => JSON.parse(String(call?.init.body)) as Record<string, unknown>;
+  const json = (value: unknown) => new Response(JSON.stringify(value), { headers: { "Content-Type": "application/json" } });
+
+  it("lists OpenAI image and speech models apart from the chat models", async () => {
+    const catalog = [
+      { id: "gpt-5", created: 50 },
+      { id: "gpt-image-1", created: 10 },
+      { id: "gpt-image-1.5", created: 20 },
+      { id: "tts-1", created: 30 },
+      { id: "gpt-4o-mini-tts", created: 5 },
+      { id: "tts-1-hd", created: 25 },
+    ];
+    const { keys } = keysWith(() => json({ data: catalog }));
+    expect(await keys.models("openai")).toEqual([{ id: "gpt-5" }]);
+    expect(await keys.imageModels("openai")).toEqual([{ id: "gpt-image-1.5" }, { id: "gpt-image-1" }]);
+    const speech = await keys.speechModels("openai");
+    expect(speech.map((m) => [m.id, m.voices?.[0]])).toEqual([["gpt-4o-mini-tts", "marin"], ["tts-1-hd", "alloy"], ["tts-1", "alloy"]]);
+  });
+
+  it("sends an OpenAI image request and decodes the first image", async () => {
+    const { keys, calls } = keysWith(() => json({ data: [{ b64_json: "cG5n" }], output_format: "png" }));
+    const image = await keys.generateImage("openai", { model: "gpt-image-1", prompt: "an otter", size: "1536x1024", quality: "high" });
+    expect(image).toEqual({ data: "cG5n", mimeType: "image/png" });
+    expect(calls[0]?.url).toBe("https://api.openai.com/v1/images/generations");
+    expect(new Headers(calls[0]?.init.headers).get("Authorization")).toBe("Bearer key-openai");
+    expect(sent(calls[0])).toEqual({ model: "gpt-image-1", prompt: "an otter", size: "1536x1024", n: 1, quality: "high" });
+  });
+
+  it("sends OpenAI speech requests with instructions only for the gpt-4o voices", async () => {
+    const { keys, calls } = keysWith(() => new Response(new Uint8Array([1, 2, 3]), { headers: { "Content-Type": "audio/mpeg" } }));
+    expect(await keys.synthesizeSpeech("openai", { model: "tts-1", text: "Ahoj", instructions: "calm" })).toEqual({ data: "AQID", mimeType: "audio/mpeg" });
+    expect(calls[0]?.url).toBe("https://api.openai.com/v1/audio/speech");
+    expect(sent(calls[0])).toEqual({ model: "tts-1", input: "Ahoj", voice: "alloy", response_format: "mp3" });
+    await keys.synthesizeSpeech("openai", { model: "gpt-4o-mini-tts", text: "Ahoj", instructions: "calm", voice: "coral", format: "wav" });
+    expect(sent(calls[1])).toEqual({ model: "gpt-4o-mini-tts", input: "Ahoj", voice: "coral", response_format: "wav", instructions: "calm" });
+  });
+
+  it("sorts Gemini models into chat, image and speech models", async () => {
+    const models = ["gemini-3-pro", "gemini-2.5-flash-image", "gemini-2.5-flash-preview-tts"].map((id) => ({ name: `models/${id}`, supportedGenerationMethods: ["generateContent"] }));
+    const { keys } = keysWith(() => json({ models }));
+    expect((await keys.models("gemini")).map((m) => m.id)).toEqual(["gemini-3-pro"]);
+    expect((await keys.imageModels("gemini")).map((m) => m.id)).toEqual(["gemini-2.5-flash-image"]);
+    const speech = await keys.speechModels("gemini");
+    expect(speech.map((m) => [m.id, m.voices?.[0]])).toEqual([["gemini-2.5-flash-preview-tts", "Kore"]]);
+  });
+
+  it("asks Gemini for an image in the nearest aspect ratio and decodes the inline data", async () => {
+    const { keys, calls } = keysWith(() => json({ candidates: [{ content: { parts: [{ text: "Here." }, { inlineData: { mimeType: "image/png", data: "cG5n" } }] } }] }));
+    expect(await keys.generateImage("gemini", { model: "gemini-2.5-flash-image", prompt: "an otter", size: "1024x1536" })).toEqual({ data: "cG5n", mimeType: "image/png" });
+    expect(calls[0]?.url).toBe("https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash-image:generateContent");
+    expect(new Headers(calls[0]?.init.headers).get("x-goog-api-key")).toBe("key-gemini");
+    expect(sent(calls[0])).toEqual({ contents: [{ role: "user", parts: [{ text: "an otter" }] }], generationConfig: { responseModalities: ["IMAGE"], imageConfig: { aspectRatio: "2:3" } } });
+  });
+
+  it("reports the text Gemini wrote instead of an image", async () => {
+    const { keys } = keysWith(() => json({ candidates: [{ content: { parts: [{ text: "I cannot draw otters." }] }, finishReason: "STOP" }] }));
+    await expect(keys.generateImage("gemini", { model: "gemini-2.5-flash-image", prompt: "an otter", size: "1024x1024" })).rejects.toThrow("I cannot draw otters.");
+  });
+
+  it("puts Gemini speech instructions before the text and returns the PCM as WAV", async () => {
+    const { keys, calls } = keysWith(() => json({ candidates: [{ content: { parts: [{ inlineData: { mimeType: "audio/L16;codec=pcm;rate=24000", data: btoa("\x01\x02\x03\x04") } }] } }] }));
+    const audio = await keys.synthesizeSpeech("gemini", { model: "gemini-2.5-flash-preview-tts", text: "Ahoj", instructions: "Read calmly:" });
+    expect(sent(calls[0])).toEqual({
+      contents: [{ role: "user", parts: [{ text: "Read calmly: Ahoj" }] }],
+      generationConfig: { responseModalities: ["AUDIO"], speechConfig: { voiceConfig: { prebuiltVoiceConfig: { voiceName: "Kore" } } } },
+    });
+    expect(audio.mimeType).toBe("audio/wav");
+    expect(atob(audio.data).length).toBe(48);
+    expect(atob(audio.data).slice(0, 4)).toBe("RIFF");
+  });
+
+  it("gives Anthropic no media models without a request", async () => {
+    const { keys, calls } = keysWith(() => json({}));
+    expect(await keys.imageModels("anthropic")).toEqual([]);
+    expect(await keys.speechModels("anthropic")).toEqual([]);
+    await expect(keys.generateImage("anthropic", { model: "x", prompt: "y", size: "1024x1024" })).rejects.toThrow("cannot generate images");
+    expect(calls).toEqual([]);
+  });
+
+  it("merges a backend without media as one that lists no media models", async () => {
+    const plain: AiBackend = { connections: async () => [{ id: "site", name: "Site", kind: "site", dialect: "responses", connected: true, enabled: true }], models: async () => [], transport: () => async () => new Response("") };
+    const merged = mergeBackends(plain);
+    expect(await merged.imageModels("site")).toEqual([]);
+    expect(await merged.speechModels("site")).toEqual([]);
+    await expect(merged.generateImage("site", { model: "x", prompt: "y", size: "1024x1024" })).rejects.toThrow("site cannot generate images");
+  });
+});

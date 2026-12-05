@@ -23,7 +23,7 @@ export interface ToolContext {
   signal: AbortSignal;
   conversationId: string;
   saveImage(image: ImageContent, name?: string): Promise<ImageRef>;
-  /** the files attached to this chat (sent messages and the composer), with their bytes */
+  /** the files of this chat with their bytes, from sent messages, the composer and images tools saved */
   files(): Promise<AttachedFile[]>;
   onProgress?(message: string): void;
 }

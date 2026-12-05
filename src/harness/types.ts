@@ -1,5 +1,5 @@
 import type { MaybeRefOrGetter } from "vue";
-import type { AiBackend, AiConnection, AiModel } from "../backend/types";
+import type { AiBackend, AiConnection, AiModel, ImageQuality } from "../backend/types";
 import type { BrowserToolHost } from "../browser/tool-host";
 import type { Activity } from "../core/agent";
 import type { ApprovalPreviewHook, ApprovalPreviewState } from "../core/approval";
@@ -13,6 +13,7 @@ import type { AiErrorKind } from "../core/types";
 import type { Locale, MessageOverrides, Translate } from "../i18n";
 import type { McpClient } from "../mcp/client";
 import type { McpServerConfig, McpServerFailure, McpServerState } from "../mcp/servers";
+import type { ImageShape } from "../providers/media";
 import type { ConversationMeta, ConversationStore } from "../stores/conversations";
 import type { AiPreferences, PreferencesStore } from "../stores/preferences";
 
@@ -103,11 +104,49 @@ export interface PickerItem extends ResourceRef {
   description?: string;
 }
 
+/** a connection and one of its models */
+export interface MediaChoice {
+  connection: string;
+  model: string;
+}
+
+export interface GenerateImageOptions {
+  /** square is 1024x1024, landscape 1536x1024, portrait 1024x1536 */
+  size?: ImageShape;
+  background?: "opaque" | "transparent";
+  quality?: ImageQuality;
+  signal?: AbortSignal;
+}
+
+export interface GeneratedImage {
+  blob: Blob;
+  mimeType: string;
+  model: string;
+}
+
+export interface SynthesizeSpeechOptions {
+  /** default the voice chosen in the settings, else the model's first */
+  voice?: string;
+  /** how to read the text, for example "calm and friendly" */
+  instructions?: string;
+  signal?: AbortSignal;
+}
+
+export interface SynthesizedSpeech {
+  blob: Blob;
+  mimeType: string;
+  model: string;
+  voice: string;
+}
+
 export interface AiState {
   connections: AiConnection[];
   connectionsLoaded: boolean;
   connectionsError: string;
   models: Record<string, ModelList>;
+  /** the image models of each connection, listed while it is usable */
+  imageModels: Record<string, ModelList>;
+  speechModels: Record<string, ModelList>;
   preferences: AiPreferences;
   conversationId: string;
   title: string;
@@ -148,10 +187,29 @@ export interface Ai {
   readonly plan: PlanStep[] | null;
   readonly chips: ResourceRef[];
   readonly suggestions: Suggestion[];
+  /** an image model is chosen and its connection is connected */
+  readonly imagesReady: boolean;
+  readonly imageConnection: AiConnection | null;
+  readonly imageModel: string;
+  /** a speech model is chosen and its connection is connected */
+  readonly speechReady: boolean;
+  readonly speechConnection: AiConnection | null;
+  readonly speechModel: string;
+  /** the voices of the chosen speech model, the default first */
+  readonly speechVoices: string[];
+  readonly speechVoice: string;
   init(): Promise<void>;
   refreshConnections(): Promise<void>;
   loadModels(id: string, refresh?: boolean): Promise<void>;
   select(id: string, model?: string): Promise<void>;
+  /** null turns images off, which also hides the image tool */
+  selectImageModel(choice: MediaChoice | null): Promise<void>;
+  selectSpeechModel(choice: MediaChoice | null): Promise<void>;
+  selectSpeechVoice(voice: string): Promise<void>;
+  /** lists the image and speech models of a usable connection */
+  loadMediaModels(id: string, refresh?: boolean): Promise<void>;
+  generateImage(prompt: string, options?: GenerateImageOptions): Promise<GeneratedImage>;
+  synthesizeSpeech(text: string, options?: SynthesizeSpeechOptions): Promise<SynthesizedSpeech>;
   setPreferences(patch: Partial<AiPreferences>): Promise<void>;
   send(text?: string): Promise<void>;
   compose(text: string, options?: ComposeOptions): Promise<void>;

@@ -2,8 +2,9 @@
 import { Ban, ChevronRight, TriangleAlert } from "@lucide/vue";
 import { computed, onBeforeUnmount, ref, watch } from "vue";
 import type { Ai } from "../ai";
-import type { ToolEntry } from "../core/entries";
+import type { ImageRef, ToolEntry } from "../core/entries";
 import { toolDetail } from "../core/tools";
+import { IMAGE_TOOL } from "../harness/media";
 import { chipIcon } from "../ui/composables";
 import { argRows, toolLabel } from "../ui/labels";
 import { vTooltip } from "../ui/tooltip";
@@ -33,16 +34,18 @@ const result = computed(() => {
   }
 });
 
-const urls = ref<string[]>([]);
+const images = ref<{ ref: ImageRef; src: string }[]>([]);
 let created: string[] = [];
+// a generated image is the result itself, so it gets a larger thumbnail
+const generated = computed(() => props.entry.name === IMAGE_TOOL);
 watch(
   () => props.entry.images?.map((i) => `${i.uri}#${i.page ?? ""}`).join(",") ?? "",
   async () => {
-    const images = props.entry.images ?? [];
-    const loaded = await Promise.all(images.map((ref) => props.ai.imageUrl(ref).catch(() => "")));
+    const refs = props.entry.images ?? [];
+    const loaded = await Promise.all(refs.map((ref) => props.ai.imageUrl(ref).catch(() => "")));
     for (const u of created) if (u.startsWith("blob:")) URL.revokeObjectURL(u);
     created = loaded;
-    urls.value = loaded.filter(Boolean);
+    images.value = refs.flatMap((ref, i) => (loaded[i] ? [{ ref, src: loaded[i] }] : []));
   },
   { immediate: true },
 );
@@ -64,12 +67,14 @@ onBeforeUnmount(() => {
     </button>
     <div v-if="firstError && !open" class="ai-tool-error ai-truncate">{{ firstError }}</div>
     <div v-else-if="preview && !open" class="ai-tool-preview ai-truncate">{{ preview }}</div>
-    <div v-if="entry.links?.length || urls.length" class="ai-tool-extra">
+    <div v-if="entry.links?.length || images.length" class="ai-tool-extra">
       <button v-for="link in entry.links" :key="link.uri" v-tooltip="link.uri" type="button" class="ai-chip" @click="ai.openResource(link.uri)">
         <component :is="chipIcon(undefined, link.uri)" />
         <span class="ai-truncate">{{ link.title || link.name || link.uri }}</span>
       </button>
-      <img v-for="(src, i) in urls" :key="i" :src="src" class="ai-tool-image" alt="" loading="lazy" />
+      <button v-for="image in images" :key="image.src" v-tooltip="t('tool.openImage')" type="button" class="ai-tool-image-open" :aria-label="t('tool.openImage')" @click="ai.openResource(image.ref.uri)">
+        <img :src="image.src" class="ai-tool-image" :class="{ 'ai-tool-image-large': generated }" alt="" loading="lazy" />
+      </button>
     </div>
     <div v-if="open" class="ai-tool-body">
       <div v-if="rows.length" class="ai-tool-section">
@@ -166,6 +171,13 @@ onBeforeUnmount(() => {
   padding: 6px 8px;
   border-top: 1px solid var(--vc-border);
 }
+.ai-tool-image-open {
+  display: flex;
+  padding: 0;
+  border: 0;
+  background: none;
+  cursor: zoom-in;
+}
 .ai-tool-image {
   max-width: 160px;
   max-height: 120px;
@@ -174,6 +186,13 @@ onBeforeUnmount(() => {
   object-fit: contain;
   background: var(--vc-bg-subtle);
   image-rendering: auto;
+}
+.ai-tool-image.ai-tool-image-large {
+  max-width: min(100%, 320px);
+  max-height: 320px;
+}
+.ai-tool-image-open:hover .ai-tool-image {
+  border-color: var(--vc-accent);
 }
 .ai-tool-body {
   padding: 6px 8px 8px;

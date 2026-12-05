@@ -77,40 +77,57 @@ type grant struct {
 type modelInfo struct {
 	ID   string `json:"id"`
 	Name string `json:"name"`
+	// Voices are the voices of a speech model, the default first.
+	Voices []string `json:"voices,omitempty"`
 }
 
-// vendorDo sends a vendor request and decodes a 2xx JSON body into out when out is not nil. Other statuses become
-// a *grantError with the vendor's error code, transport failures a 502.
+// vendorDo sends a vendor request and decodes a 2xx JSON body of at most maxBody bytes into out when out is not
+// nil. Other statuses become a *grantError with the vendor's error code, transport failures a 502.
 func (h *Handler) vendorDo(req *http.Request, out any) error {
-	resp, err := h.client.Do(req)
-	if err != nil {
-		if req.Context().Err() != nil {
-			return req.Context().Err()
-		}
-		h.log.Error("ai vendor request failed", "url", req.URL.Redacted(), "err", err)
-		return errUpstream("The AI provider did not respond.")
-	}
-	defer func() { _ = resp.Body.Close() }()
-	body, err := io.ReadAll(io.LimitReader(resp.Body, maxBody))
-	if err != nil {
-		h.log.Error("ai vendor response failed", "url", req.URL.Redacted(), "err", err)
-		return errUpstream("The AI provider did not respond.")
-	}
-	if resp.StatusCode >= 300 {
-		code, msg := vendorError(body)
-		if code == "" {
-			code = strconv.Itoa(resp.StatusCode)
-		}
-		return &grantError{status: resp.StatusCode, code: code, message: msg}
-	}
-	if out == nil {
-		return nil
+	return h.vendorDecode(req, out, maxBody)
+}
+
+// vendorDecode is vendorDo for a body of at most limit bytes.
+func (h *Handler) vendorDecode(req *http.Request, out any, limit int64) error {
+	body, err := h.vendorBytes(req, limit)
+	if err != nil || out == nil {
+		return err
 	}
 	if err := json.Unmarshal(body, out); err != nil {
-		h.log.Error("ai vendor unexpected response", "url", req.URL.Redacted(), "status", resp.StatusCode)
+		h.log.Error("ai vendor unexpected response", "url", req.URL.Redacted())
 		return errUpstream("The AI provider returned an unexpected response.")
 	}
 	return nil
+}
+
+// vendorBytes sends a vendor request and returns its 2xx body, at most limit bytes. Errors are vendorDo's.
+func (h *Handler) vendorBytes(req *http.Request, limit int64) ([]byte, error) {
+	resp, err := h.client.Do(req)
+	if err != nil {
+		if req.Context().Err() != nil {
+			return nil, req.Context().Err()
+		}
+		h.log.Error("ai vendor request failed", "url", req.URL.Redacted(), "err", err)
+		return nil, errUpstream("The AI provider did not respond.")
+	}
+	defer func() { _ = resp.Body.Close() }()
+	body, err := io.ReadAll(io.LimitReader(resp.Body, limit+1))
+	if err != nil {
+		h.log.Error("ai vendor response failed", "url", req.URL.Redacted(), "err", err)
+		return nil, errUpstream("The AI provider did not respond.")
+	}
+	if resp.StatusCode >= 300 {
+		code, msg := vendorError(body[:min(int64(len(body)), limit)])
+		if code == "" {
+			code = strconv.Itoa(resp.StatusCode)
+		}
+		return nil, &grantError{status: resp.StatusCode, code: code, message: msg}
+	}
+	if int64(len(body)) > limit {
+		h.log.Error("ai vendor response too large", "url", req.URL.Redacted(), "limit", limit)
+		return nil, errUpstream("The AI provider's answer is too large.")
+	}
+	return body, nil
 }
 
 // vendorError reads the error code and message of the shapes the vendors use: OAuth {"error": "x",

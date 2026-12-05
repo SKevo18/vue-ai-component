@@ -12,9 +12,10 @@ import { createChatAttachments } from "./harness/attachments";
 import { createCatalog } from "./harness/catalog";
 import { createConnections, type Target } from "./harness/connections";
 import { conversationExport } from "./harness/export";
+import { createMedia, imageTool } from "./harness/media";
 import { createPersistence } from "./harness/persistence";
 import { createSkills } from "./harness/skills";
-import type { Ai, AiOptions, AiState, ChatError, ComposeOptions, Decision } from "./harness/types";
+import type { Ai, AiOptions, AiState, ChatError, ComposeOptions, Decision, GenerateImageOptions, SynthesizeSpeechOptions } from "./harness/types";
 import { createTranslator } from "./i18n";
 import { createMcpServers, failedServers, failuresKey } from "./mcp/servers";
 import { connectionChat } from "./providers";
@@ -55,6 +56,8 @@ export function createAi(options: AiOptions): Ai & { install(app: App): void } {
     connectionsLoaded: false,
     connectionsError: "",
     models: {},
+    imageModels: {},
+    speechModels: {},
     preferences: { ...DEFAULT_PREFERENCES },
     conversationId: randomId(),
     title: "",
@@ -96,7 +99,9 @@ export function createAi(options: AiOptions): Ai & { install(app: App): void } {
   const attachments = createChatAttachments(state, attachmentStore, { t, namespaces, attach, saveNow });
   namespaces.register(attachments.namespace);
   for (const ns of options.namespaces ?? []) namespaces.register(ns);
-  const catalog = createCatalog(state, options, { servers, namespaces, skills, locale, contextItems });
+  const media = createMedia(state, options.backend, { t, init, setPreferences });
+  const generateImageTool = imageTool(media.generateImage);
+  const catalog = createCatalog(state, options, { servers, namespaces, skills, locale, contextItems, imageTool: () => (media.images.model.value ? generateImageTool : null) });
   const approvals = createApprovals(state, options, hasServers ? servers : null);
 
   let initPromise: Promise<void> | null = null;
@@ -227,12 +232,15 @@ export function createAi(options: AiOptions): Ai & { install(app: App): void } {
     await runDone;
   }
 
-  async function send(text = state.draft) {
-    const content = text.trim();
-    if (!content || state.running || sending) return;
+  async function send(text?: string) {
+    const fromDraft = text === undefined || text === state.draft;
+    if (!(text ?? state.draft).trim() || state.running || sending) return;
     sending = true;
     try {
       await init();
+      // the composer may have added tokens to the draft meanwhile, for resources attached with it
+      const content = (fromDraft ? state.draft : (text ?? "")).trim();
+      if (!content) return;
       let message = content;
       if (content.length > PASTE_ATTACHMENT_THRESHOLD) {
         const ref = await attachments.attachText(content, "message.txt");
@@ -242,7 +250,7 @@ export function createAi(options: AiOptions): Ai & { install(app: App): void } {
       state.entries.push({ id: randomId(), role: "user", content: message, ...(resources.length ? { resources: resources.map((r) => ({ ...r })) } : {}) });
       if (!state.title) state.title = titleOf(content);
       state.attached = [];
-      if (text === state.draft) state.draft = "";
+      if (fromDraft) state.draft = "";
       if (state.preferences.conversation !== state.conversationId) void setPreferences({ conversation: state.conversationId });
     } finally {
       sending = false;
@@ -326,10 +334,48 @@ export function createAi(options: AiOptions): Ai & { install(app: App): void } {
     get suggestions() {
       return suggestions.value;
     },
+    get imagesReady() {
+      return media.images.model.value !== "";
+    },
+    get imageConnection() {
+      return media.images.connection.value;
+    },
+    get imageModel() {
+      return media.images.model.value;
+    },
+    get speechReady() {
+      return media.speech.model.value !== "";
+    },
+    get speechConnection() {
+      return media.speech.connection.value;
+    },
+    get speechModel() {
+      return media.speech.model.value;
+    },
+    get speechVoices() {
+      return media.voices.value;
+    },
+    get speechVoice() {
+      return media.voice.value;
+    },
     init,
     refreshConnections: connections.refreshConnections,
     loadModels: connections.loadModels,
     select: connections.select,
+    selectImageModel: media.images.select,
+    selectSpeechModel: media.speech.select,
+    selectSpeechVoice: media.selectVoice,
+    async loadMediaModels(id: string, refresh?: boolean) {
+      await Promise.all([media.images.load(id, refresh), media.speech.load(id, refresh)]);
+    },
+    async generateImage(prompt: string, opts?: GenerateImageOptions) {
+      const { content, model: used } = await media.generateImage(prompt, opts);
+      return { blob: fromBase64(content.data, content.mimeType), mimeType: content.mimeType, model: used };
+    },
+    async synthesizeSpeech(text: string, opts?: SynthesizeSpeechOptions) {
+      const { content, model: used, voice } = await media.synthesizeSpeech(text, opts);
+      return { blob: fromBase64(content.data, content.mimeType), mimeType: content.mimeType, model: used, voice };
+    },
     setPreferences,
     send,
     compose,

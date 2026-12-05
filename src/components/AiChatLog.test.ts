@@ -81,12 +81,20 @@ describe("AiChatLog", () => {
     expect(first?.role === "user" && first.resources).toEqual([{ uri: "den://7", label: "Den 7" }]);
   });
 
-  it("shows the original attachment size on a sent message chip and opens the preview", async () => {
+  it("shows a sent message's resources as tokens where their URIs stand and opens them", async () => {
     const ai = componentAi();
-    ai.state.entries = [{ id: "u", role: "user", content: "Read this", resources: [{ uri: "attachment://notes", label: "notes.txt", size: 2048 }] }];
+    const resources = [
+      { uri: "page://open", label: "Open page" },
+      { uri: "attachment://notes", label: "notes.txt", size: 2048 },
+      { uri: "note://1", label: "Otters" },
+    ];
+    ai.state.entries = [{ id: "u", role: "user", content: "Compare attachment://notes with note://1.", resources }];
     const w = await mountLog(ai);
-    expect(w.find(".ai-chip-size").text()).toBe("2 KiB");
-    await w.find(".ai-chip-open").trigger("click");
+    const bubble = w.find(".ai-bubble");
+    const shown = [...bubble.element.childNodes].map((n) => (n instanceof HTMLElement ? `[${n.querySelector(".ai-truncate")?.textContent}]` : n.textContent)).join("");
+    expect(shown).toBe("Compare [notes.txt] with [Otters].\n[Open page]");
+    expect(bubble.find(".ai-ref-size").text()).toBe("2 KiB");
+    await bubble.findAll(".ai-ref")[0]?.trigger("click");
     expect(ai.state.preview?.uri).toBe("attachment://notes");
     ai.closePreview();
     w.unmount();

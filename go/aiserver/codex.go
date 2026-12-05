@@ -171,3 +171,21 @@ func (codexVendor) chat(ctx context.Context, h *Handler, c *Credential, payload 
 	req.Header.Set("Accept", "text/event-stream")
 	return req, nil
 }
+
+// codexImageModel is the image model of the ChatGPT plans, the one the Codex CLI's image tool uses.
+const codexImageModel = "gpt-image-2"
+
+func (codexVendor) imageModels(context.Context, *Handler, *Credential) ([]modelInfo, error) {
+	return []modelInfo{{ID: codexImageModel, Name: codexImageModel}}, nil
+}
+
+// generateImage calls the Codex backend's Images endpoint, which takes the Images API body and answers
+// {"created", "data": [{"b64_json"}]}.
+func (codexVendor) generateImage(ctx context.Context, h *Handler, c *Credential, in imageRequest) (media, error) {
+	req, err := openaiImageRequest(ctx, h.base("codex.api", codexDefaultAPI)+"/codex/images/generations", in)
+	if err != nil {
+		return media{}, err
+	}
+	h.codexHeaders(req, c)
+	return openaiImage(h, req)
+}

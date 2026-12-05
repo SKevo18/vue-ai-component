@@ -1,11 +1,13 @@
 import { PLAN_TOOL } from "../core/plan";
 import { READ_TOOL } from "../core/pruning";
 import type { Usage } from "../core/types";
+import { IMAGE_TOOL } from "../harness/media";
 import type { Translate } from "../i18n";
 
 export function toolLabel(name: string, t: Translate, title?: string): string {
   if (name === READ_TOOL) return t("tool.read");
   if (name === PLAN_TOOL) return t("tool.plan");
+  if (name === IMAGE_TOOL) return t("tool.image");
   if (title) return title;
   const words = name.replace(/[_-]+/g, " ").replace(/([a-z])([A-Z])/g, "$1 $2").trim().toLowerCase();
   return words.charAt(0).toUpperCase() + words.slice(1);

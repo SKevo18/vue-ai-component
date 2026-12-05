@@ -67,6 +67,9 @@ function show(el: HTMLElement, value: TooltipValue) {
   }, 350);
 }
 
+/** For elements Vue does not render, such as the tokens of the composer. */
+export { show as showTooltip, hide as hideTooltip };
+
 export const vTooltip: Directive<HTMLElement, TooltipValue> = {
   mounted(el, binding) {
     const state: State = {

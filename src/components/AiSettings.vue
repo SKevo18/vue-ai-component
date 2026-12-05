@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { ChevronRight } from "@lucide/vue";
 import { computed, onMounted, ref, watch } from "vue";
-import type { Ai } from "../ai";
+import type { Ai, MediaChoice, ModelList } from "../ai";
 import { errorText } from "../core/types";
 import { useAiInstance } from "../ui/composables";
 import AiKeyCard from "./AiKeyCard.vue";
@@ -60,6 +60,26 @@ function useCustom() {
   const m = customModel.value.trim();
   if (ai.connection && m) void ai.select(ai.connection.id, m);
   customModel.value = "";
+}
+
+// one select value per connection and model, empty for off
+const choiceKey = (connection: string, model: string) => `${connection}\n${model}`;
+
+function mediaGroups(lists: Record<string, ModelList>) {
+  return usable.value.flatMap((connection) => {
+    const items = lists[connection.id]?.items ?? [];
+    return items.length ? [{ connection, items }] : [];
+  });
+}
+
+const imageGroups = computed(() => mediaGroups(state.imageModels));
+const speechGroups = computed(() => mediaGroups(state.speechModels));
+const imageValue = computed(() => (ai.imageConnection && ai.imageModel ? choiceKey(ai.imageConnection.id, ai.imageModel) : ""));
+const speechValue = computed(() => (ai.speechConnection && ai.speechModel ? choiceKey(ai.speechConnection.id, ai.speechModel) : ""));
+
+function pickMedia(e: Event, select: (choice: MediaChoice | null) => Promise<void>) {
+  const [connection = "", model = ""] = (e.target as HTMLSelectElement).value.split("\n");
+  void select(connection && model ? { connection, model } : null);
 }
 
 watch(
@@ -147,6 +167,29 @@ onMounted(() => void ai.init().then(() => ai.refreshConnections()));
             <button type="submit" class="ai-btn ai-sm" :disabled="!customModel.trim()">{{ t("connections.save") }}</button>
           </form>
           <p v-if="models?.error" class="ai-card-error">{{ models.error }}</p>
+        </div>
+        <div v-if="imageGroups.length" class="ai-field">
+          <label class="ai-field-label" for="ai-settings-image">{{ t("media.images") }}</label>
+          <select id="ai-settings-image" class="ai-input" :value="imageValue" @change="pickMedia($event, ai.selectImageModel)">
+            <option value="">{{ t("media.off") }}</option>
+            <optgroup v-for="g in imageGroups" :key="g.connection.id" :label="g.connection.name">
+              <option v-for="m in g.items" :key="m.id" :value="choiceKey(g.connection.id, m.id)">{{ m.name || m.id }}</option>
+            </optgroup>
+          </select>
+        </div>
+        <div v-if="speechGroups.length" class="ai-field">
+          <label class="ai-field-label" for="ai-settings-speech">{{ t("media.speech") }}</label>
+          <div class="ai-model-row">
+            <select id="ai-settings-speech" class="ai-input" :value="speechValue" @change="pickMedia($event, ai.selectSpeechModel)">
+              <option value="">{{ t("media.off") }}</option>
+              <optgroup v-for="g in speechGroups" :key="g.connection.id" :label="g.connection.name">
+                <option v-for="m in g.items" :key="m.id" :value="choiceKey(g.connection.id, m.id)">{{ m.name || m.id }}</option>
+              </optgroup>
+            </select>
+            <select v-if="ai.speechReady && ai.speechVoices.length" class="ai-input" :aria-label="t('media.voice')" :value="ai.speechVoice" @change="ai.selectSpeechVoice(($event.target as HTMLSelectElement).value)">
+              <option v-for="v in ai.speechVoices" :key="v" :value="v">{{ v }}</option>
+            </select>
+          </div>
         </div>
         <div class="ai-field ai-switches">
           <AiSwitch v-model="autoWrites" :label="t('connections.autoWrites')" />

@@ -1,6 +1,6 @@
 import { beforeEach, describe, expect, it } from "vitest";
 import { createLocalConversationStore } from "./conversations";
-import { createLocalPreferencesStore } from "./preferences";
+import { createLocalPreferencesStore, DEFAULT_PREFERENCES } from "./preferences";
 
 beforeEach(() => localStorage.clear());
 
@@ -30,7 +30,7 @@ describe("local conversation store", () => {
 describe("local preferences store", () => {
   it("round-trips and survives corrupt values", async () => {
     const store = createLocalPreferencesStore({ prefix: "t:" });
-    await store.save({ connection: "otter-plan", models: { "otter-plan": "gpt-otter" }, autoApproveWrites: true, autoApproveExternal: false, conversation: null });
+    await store.save({ ...DEFAULT_PREFERENCES, connection: "otter-plan", models: { "otter-plan": "gpt-otter" }, autoApproveWrites: true });
     expect(await store.load()).toMatchObject({ connection: "otter-plan", models: { "otter-plan": "gpt-otter" } });
     localStorage.setItem("t:preferences", "{badger");
     expect(await store.load()).toEqual({});

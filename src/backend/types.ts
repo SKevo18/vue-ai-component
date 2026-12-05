@@ -1,4 +1,4 @@
-import type { Dialect } from "../core/types";
+import type { Dialect, ImageContent } from "../core/types";
 
 export type ConnectionKind = "key" | "subscription" | "site";
 
@@ -23,7 +23,33 @@ export interface AiConnection {
 export interface AiModel {
   id: string;
   name?: string;
+  /** the voices of a speech model, the default first */
+  voices?: string[];
 }
+
+export type ImageQuality = "low" | "medium" | "high" | "auto";
+export type ImageBackground = "transparent" | "opaque" | "auto";
+
+export interface ImageRequest {
+  model: string;
+  prompt: string;
+  /** width and height in pixels, for example `1536x1024` */
+  size: string;
+  quality?: ImageQuality;
+  background?: ImageBackground;
+}
+
+export interface SpeechRequest {
+  model: string;
+  text: string;
+  voice?: string;
+  /** how to read the text, for example "calm and friendly". Models without style control ignore it. */
+  instructions?: string;
+  format?: "mp3" | "wav";
+}
+
+/** base64 media with its type, for example a PNG image or an MP3 or WAV recording */
+export type MediaContent = ImageContent;
 
 export type LoginStart =
   /** device code flow: the user opens `url` and enters `code`; the UI polls completeLogin every `interval` seconds */
@@ -50,4 +76,13 @@ export interface AiBackend {
   clearBrowserKeys?(): Promise<void>;
   models(id: string, signal?: AbortSignal): Promise<AiModel[]>;
   transport(id: string): ChatTransport;
+  /** the image models of a connection, empty when it cannot make images */
+  imageModels?(id: string, signal?: AbortSignal): Promise<AiModel[]>;
+  generateImage?(id: string, request: ImageRequest, signal?: AbortSignal): Promise<MediaContent>;
+  /** the speech models of a connection with their voices, empty when it cannot speak */
+  speechModels?(id: string, signal?: AbortSignal): Promise<AiModel[]>;
+  synthesizeSpeech?(id: string, request: SpeechRequest, signal?: AbortSignal): Promise<MediaContent>;
 }
+
+/** the media methods of a backend that always has them, such as the server, browser-key and merged backends */
+export type MediaBackend = Required<Pick<AiBackend, "imageModels" | "generateImage" | "speechModels" | "synthesizeSpeech">>;

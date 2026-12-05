@@ -3,6 +3,7 @@ package aiserver
 import (
 	"cmp"
 	"context"
+	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"net/http"
@@ -23,7 +24,7 @@ const (
 var (
 	openaiChat    = regexp.MustCompile(`^(gpt-|chatgpt-|o\d)`)
 	openaiNonChat = regexp.MustCompile(`image|realtime|audio|tts|transcribe|search|instruct|embedding|moderation`)
-	geminiModel   = regexp.MustCompile(`^[A-Za-z0-9._-]+$`)
+	modelID       = regexp.MustCompile(`^[A-Za-z0-9._-]+$`)
 )
 
 // keyProvider resolves the path's provider among the enabled key providers.
@@ -98,17 +99,20 @@ func (h *Handler) deleteKey(w http.ResponseWriter, r *http.Request) error {
 
 type openaiVendor struct{}
 
-func (openaiVendor) models(ctx context.Context, h *Handler, c *Credential) ([]modelInfo, error) {
+type openaiModel struct {
+	ID      string `json:"id"`
+	Created int64  `json:"created"`
+}
+
+// openaiCatalog lists the key's models, newest first.
+func openaiCatalog(ctx context.Context, h *Handler, c *Credential) ([]openaiModel, error) {
 	req, err := newJSONRequest(ctx, http.MethodGet, h.base("openai", openaiDefaultAPI)+"/v1/models", nil)
 	if err != nil {
 		return nil, err
 	}
 	req.Header.Set("Authorization", "Bearer "+c.APIKey)
 	var out struct {
-		Data []struct {
-			ID      string `json:"id"`
-			Created int64  `json:"created"`
-		} `json:"data"`
+		Data []openaiModel `json:"data"`
 	}
 	if err := h.vendorDo(req, &out); err != nil {
 		return nil, err
@@ -119,13 +123,85 @@ func (openaiVendor) models(ctx context.Context, h *Handler, c *Credential) ([]mo
 		}
 		return out.Data[i].ID < out.Data[j].ID
 	})
+	return out.Data, nil
+}
+
+// openaiModels lists the catalog's models that keep accepts.
+func openaiModels(ctx context.Context, h *Handler, c *Credential, keep func(id string) bool) ([]modelInfo, error) {
+	all, err := openaiCatalog(ctx, h, c)
+	if err != nil {
+		return nil, err
+	}
 	list := []modelInfo{}
-	for _, m := range out.Data {
-		if openaiChat.MatchString(m.ID) && !openaiNonChat.MatchString(m.ID) {
+	for _, m := range all {
+		if keep(m.ID) {
 			list = append(list, modelInfo{ID: m.ID, Name: m.ID})
 		}
 	}
 	return list, nil
+}
+
+func (openaiVendor) models(ctx context.Context, h *Handler, c *Credential) ([]modelInfo, error) {
+	return openaiModels(ctx, h, c, func(id string) bool { return openaiChat.MatchString(id) && !openaiNonChat.MatchString(id) })
+}
+
+func (openaiVendor) imageModels(ctx context.Context, h *Handler, c *Credential) ([]modelInfo, error) {
+	return openaiModels(ctx, h, c, func(id string) bool { return strings.HasPrefix(id, "gpt-image") })
+}
+
+// speechModels lists gpt-4o-mini-tts first, then tts-1-hd and tts-1, each with its voices.
+func (openaiVendor) speechModels(ctx context.Context, h *Handler, c *Credential) ([]modelInfo, error) {
+	list, err := openaiModels(ctx, h, c, func(id string) bool { return strings.Contains(id, "tts") })
+	if err != nil {
+		return nil, err
+	}
+	rank := func(id string) int {
+		switch {
+		case !strings.HasPrefix(id, "tts-1"):
+			return 0
+		case strings.HasPrefix(id, "tts-1-hd"):
+			return 1
+		}
+		return 2
+	}
+	sort.SliceStable(list, func(i, j int) bool { return rank(list[i].ID) < rank(list[j].ID) })
+	for i := range list {
+		list[i].Voices = openaiSpeechVoices(list[i].ID)
+	}
+	return list, nil
+}
+
+func (openaiVendor) generateImage(ctx context.Context, h *Handler, c *Credential, in imageRequest) (media, error) {
+	req, err := openaiImageRequest(ctx, h.base("openai", openaiDefaultAPI)+"/v1/images/generations", in)
+	if err != nil {
+		return media{}, err
+	}
+	req.Header.Set("Authorization", "Bearer "+c.APIKey)
+	return openaiImage(h, req)
+}
+
+// synthesizeSpeech calls /v1/audio/speech, which answers the audio bytes. Only the gpt-4o tts models take instructions.
+func (openaiVendor) synthesizeSpeech(ctx context.Context, h *Handler, c *Credential, in speechRequest) (media, error) {
+	format := cmp.Or(in.Format, "mp3")
+	body := map[string]string{"model": in.Model, "input": in.Text, "voice": cmp.Or(in.Voice, openaiSpeechVoices(in.Model)[0]), "response_format": format}
+	if in.Instructions != "" && !strings.HasPrefix(in.Model, "tts-1") {
+		body["instructions"] = in.Instructions
+	}
+	req, err := newJSONRequest(ctx, http.MethodPost, h.base("openai", openaiDefaultAPI)+"/v1/audio/speech", body)
+	if err != nil {
+		return media{}, err
+	}
+	req.Header.Set("Authorization", "Bearer "+c.APIKey)
+	req.Header.Set("Accept", "audio/*")
+	audio, err := h.vendorBytes(req, maxMediaBody)
+	if err != nil {
+		return media{}, err
+	}
+	mime := "audio/mpeg"
+	if format == "wav" {
+		mime = "audio/wav"
+	}
+	return media{B64: base64.StdEncoding.EncodeToString(audio), MimeType: mime}, nil
 }
 
 func (openaiVendor) chat(ctx context.Context, h *Handler, c *Credential, payload map[string]json.RawMessage) (*http.Request, error) {
@@ -179,7 +255,8 @@ func (anthropicVendor) chat(ctx context.Context, h *Handler, c *Credential, payl
 
 type geminiVendor struct{}
 
-func (geminiVendor) models(ctx context.Context, h *Handler, c *Credential) ([]modelInfo, error) {
+// geminiCatalog lists the key's generateContent models of one kind (chat, image or speech), newest id first.
+func geminiCatalog(ctx context.Context, h *Handler, c *Credential, kind string) ([]modelInfo, error) {
 	req, err := newJSONRequest(ctx, http.MethodGet, h.base("gemini", geminiDefaultAPI)+"/v1beta/models?pageSize=1000", nil)
 	if err != nil {
 		return nil, err
@@ -198,7 +275,7 @@ func (geminiVendor) models(ctx context.Context, h *Handler, c *Credential) ([]mo
 	list := []modelInfo{}
 	for _, m := range out.Models {
 		id := strings.TrimPrefix(m.Name, "models/")
-		if id == "" || !slices.Contains(m.Methods, "generateContent") {
+		if id == "" || !slices.Contains(m.Methods, "generateContent") || geminiKind(id) != kind {
 			continue
 		}
 		list = append(list, modelInfo{ID: id, Name: cmp.Or(m.DisplayName, id)})
@@ -207,9 +284,55 @@ func (geminiVendor) models(ctx context.Context, h *Handler, c *Credential) ([]mo
 	return list, nil
 }
 
+func (geminiVendor) models(ctx context.Context, h *Handler, c *Credential) ([]modelInfo, error) {
+	return geminiCatalog(ctx, h, c, "chat")
+}
+
+func (geminiVendor) imageModels(ctx context.Context, h *Handler, c *Credential) ([]modelInfo, error) {
+	return geminiCatalog(ctx, h, c, "image")
+}
+
+func (geminiVendor) speechModels(ctx context.Context, h *Handler, c *Credential) ([]modelInfo, error) {
+	list, err := geminiCatalog(ctx, h, c, "speech")
+	for i := range list {
+		list[i].Voices = geminiVoices
+	}
+	return list, err
+}
+
+// geminiGenerate is a generateContent request of the model.
+func geminiGenerate(ctx context.Context, h *Handler, c *Credential, model string, body any) (*http.Request, error) {
+	req, err := newJSONRequest(ctx, http.MethodPost, h.base("gemini", geminiDefaultAPI)+"/v1beta/models/"+url.PathEscape(model)+":generateContent", body)
+	if err != nil {
+		return nil, err
+	}
+	req.Header.Set("x-goog-api-key", c.APIKey)
+	return req, nil
+}
+
+func (geminiVendor) generateImage(ctx context.Context, h *Handler, c *Credential, in imageRequest) (media, error) {
+	req, err := geminiGenerate(ctx, h, c, in.Model, geminiImageBody(in))
+	if err != nil {
+		return media{}, err
+	}
+	return geminiInline(h, req, "image")
+}
+
+func (geminiVendor) synthesizeSpeech(ctx context.Context, h *Handler, c *Credential, in speechRequest) (media, error) {
+	req, err := geminiGenerate(ctx, h, c, in.Model, geminiSpeechBody(in))
+	if err != nil {
+		return media{}, err
+	}
+	audio, err := geminiInline(h, req, "audio")
+	if err != nil {
+		return media{}, err
+	}
+	return playable(audio)
+}
+
 func (geminiVendor) chat(ctx context.Context, h *Handler, c *Credential, payload map[string]json.RawMessage) (*http.Request, error) {
 	var model string
-	if json.Unmarshal(payload["model"], &model) != nil || !geminiModel.MatchString(model) {
+	if json.Unmarshal(payload["model"], &model) != nil || !modelID.MatchString(model) {
 		return nil, errInvalid("model", "Choose a model.")
 	}
 	delete(payload, "model")
