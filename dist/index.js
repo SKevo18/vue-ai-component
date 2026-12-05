@@ -2881,7 +2881,7 @@ function createMcpClient(options) {
 			method: "initialize",
 			params: {
 				protocolVersion: MCP_PROTOCOL_VERSION,
-				capabilities: {},
+				capabilities: { extensions: { [SKILLS_EXTENSION]: {} } },
 				clientInfo: options.clientInfo ?? {
 					name: "vue-ai-component",
 					version: "1"
