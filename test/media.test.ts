@@ -105,4 +105,25 @@ describe("speech synthesis", () => {
       { model: "voice-1", text: "Ahoj", voice: "Puck" },
     ]);
   });
+
+  it("speaks with a connection and model the caller names, without the settings' voice", async () => {
+    const synthesizeSpeech = vi.fn<(id: string, request: SpeechRequest) => Promise<MediaContent>>(async () => ({ data: btoa("RIFF"), mimeType: "audio/wav" }));
+    const connections = [
+      { id: "otter", kind: "key" as const, dialect: "responses" as const, name: "Otter", connected: true, enabled: true },
+      { id: "badger", kind: "key" as const, dialect: "responses" as const, name: "Badger", connected: true, enabled: true },
+      { id: "mole", kind: "key" as const, dialect: "responses" as const, name: "Mole", connected: false, enabled: true },
+    ];
+    const ai = componentAi({ storagePrefix: "media-exact:" }, { speechModels: async () => [{ id: "voice-1", voices: ["Kore", "Puck"] }], synthesizeSpeech }, connections);
+    await ai.init();
+    await vi.waitFor(() => expect(ai.speechReady).toBe(true));
+
+    expect(await ai.synthesizeSpeech("Zorp", { connection: "badger", model: "wibble-tts" })).toMatchObject({ model: "wibble-tts", voice: "" });
+    await ai.synthesizeSpeech("Zorp", { connection: "badger", model: "wibble-tts", voice: "Glorp" });
+    expect(synthesizeSpeech.mock.calls).toEqual([
+      ["badger", { model: "wibble-tts", text: "Zorp" }, undefined],
+      ["badger", { model: "wibble-tts", text: "Zorp", voice: "Glorp" }, undefined],
+    ]);
+    await expect(ai.synthesizeSpeech("Zorp", { connection: "mole", model: "wibble-tts" })).rejects.toThrow();
+    await expect(ai.synthesizeSpeech("Zorp", { connection: "badger" })).rejects.toThrow();
+  });
 });

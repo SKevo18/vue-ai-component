@@ -125,7 +125,10 @@ export interface GeneratedImage {
 }
 
 export interface SynthesizeSpeechOptions {
-  /** default the voice chosen in the settings, else the model's first */
+  /** a usable connection to speak with instead of the one chosen in the settings. It needs `model` too. */
+  connection?: string;
+  model?: string;
+  /** default the voice chosen in the settings for the chosen model, else the model's first */
   voice?: string;
   /** how to read the text, for example "calm and friendly" */
   instructions?: string;

@@ -96,8 +96,11 @@ export function openaiSpeechBody(request: SpeechRequest): Record<string, unknown
 
 export const audioType = (format: SpeechRequest["format"]) => (format === "wav" ? "audio/wav" : "audio/mpeg");
 
-/** Gemini 3.8 and later TTS models read the text verbatim and take the style as `speech_metadata` beside it */
-export function geminiStyleBeside(model: string): boolean {
+/**
+ * Gemini 3.8 and later TTS models read the text verbatim, take the style as `speech_metadata` beside it and the voice
+ * as `voiceConfig.voice`, a prebuilt name or a voice library id
+ */
+export function geminiVerbatim(model: string): boolean {
   const version = /gemini-(\d+)\.(\d+)/.exec(model);
   if (!version) return false;
   const [major, minor] = [Number(version[1]), Number(version[2])];
@@ -107,10 +110,12 @@ export function geminiStyleBeside(model: string): boolean {
 /** Earlier Gemini TTS models read no separate style, so the instructions lead the text as a line the model does not read aloud */
 export function geminiSpeechBody(request: SpeechRequest): Record<string, unknown> {
   const style = request.instructions?.trim().replace(/[\s:]+$/, "");
-  const part = !style ? { text: request.text } : geminiStyleBeside(request.model) ? { text: request.text, speech_metadata: { style } } : { text: `${style}: ${request.text}` };
+  const verbatim = geminiVerbatim(request.model);
+  const voice = request.voice || GEMINI_VOICES[0];
+  const part = !style ? { text: request.text } : verbatim ? { text: request.text, speech_metadata: { style } } : { text: `${style}: ${request.text}` };
   return {
     contents: [{ role: "user", parts: [part] }],
-    generationConfig: { responseModalities: ["AUDIO"], speechConfig: { voiceConfig: { prebuiltVoiceConfig: { voiceName: request.voice || GEMINI_VOICES[0] } } } },
+    generationConfig: { responseModalities: ["AUDIO"], speechConfig: { voiceConfig: verbatim ? { voice } : { prebuiltVoiceConfig: { voiceName: voice } } } },
   };
 }
 

@@ -239,9 +239,9 @@ func geminiImageBody(in imageRequest) map[string]any {
 
 var geminiVersion = regexp.MustCompile(`gemini-(\d+)\.(\d+)`)
 
-// geminiStyleBeside reports whether a Gemini TTS model reads the text verbatim and takes the style as speech_metadata
-// beside it (3.8 and later).
-func geminiStyleBeside(model string) bool {
+// geminiVerbatim reports whether a Gemini TTS model reads the text verbatim, takes the style as speech_metadata
+// beside it and the voice as voiceConfig.voice, a prebuilt name or a voice library id (3.8 and later).
+func geminiVerbatim(model string) bool {
 	m := geminiVersion.FindStringSubmatch(model)
 	if m == nil {
 		return false
@@ -252,17 +252,22 @@ func geminiStyleBeside(model string) bool {
 }
 
 // geminiSpeechBody sends the instructions as speech_metadata to newer models. Earlier ones get them in front of the
-// text as a style line they do not read aloud.
+// text as a style line they do not read aloud, and the voice as a prebuilt voice name.
 func geminiSpeechBody(in speechRequest) map[string]any {
+	verbatim := geminiVerbatim(in.Model)
 	part := map[string]any{"text": in.Text}
 	if style := strings.TrimRight(strings.TrimSpace(in.Instructions), " :"); style != "" {
-		if geminiStyleBeside(in.Model) {
+		if verbatim {
 			part["speech_metadata"] = map[string]string{"style": style}
 		} else {
 			part["text"] = style + ": " + in.Text
 		}
 	}
-	voice := map[string]any{"prebuiltVoiceConfig": map[string]string{"voiceName": cmp.Or(in.Voice, geminiVoices[0])}}
+	name := cmp.Or(in.Voice, geminiVoices[0])
+	voice := map[string]any{"prebuiltVoiceConfig": map[string]string{"voiceName": name}}
+	if verbatim {
+		voice = map[string]any{"voice": name}
+	}
 	contents := []any{map[string]any{"role": "user", "parts": []any{part}}}
 	return map[string]any{"contents": contents, "generationConfig": map[string]any{"responseModalities": []string{"AUDIO"}, "speechConfig": map[string]any{"voiceConfig": voice}}}
 }

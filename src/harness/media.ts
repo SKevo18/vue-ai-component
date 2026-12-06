@@ -139,14 +139,23 @@ export function createMedia(state: AiState, backend: AiBackend, deps: Dependenci
       return { content: await backend.generateImage(connection.id, request, options.signal), model };
     },
     async synthesizeSpeech(text, options = {}) {
-      const { connection, model } = await speech.target();
+      const { connection, model } = options.connection ? await exact(options.connection, options.model) : await speech.target();
       if (!backend.synthesizeSpeech) throw new AiError("bad_request", deps.t("media.noSpeech"));
-      const chosen = options.voice || voice.value;
+      const settings = connection.id === speech.connection.value?.id && model === speech.model.value;
+      const chosen = options.voice || (settings ? voice.value : "");
       const request = { model, text, ...(chosen && { voice: chosen }), ...(options.instructions && { instructions: options.instructions }) };
       // raw PCM from a custom backend becomes WAV, so every answer plays in an audio element
       return { content: await playableAudio(await backend.synthesizeSpeech(connection.id, request, options.signal)), model, voice: chosen };
     },
   };
+
+  /** a connection and model the caller names, when the connection is usable */
+  async function exact(id: string, model: string | undefined): Promise<{ connection: AiConnection; model: string }> {
+    await deps.init();
+    const connection = state.connections.find((c) => c.id === id && c.enabled && c.connected);
+    if (!connection || !model) throw new AiError("bad_request", deps.t("media.noSpeech"));
+    return { connection, model };
+  }
 }
 
 /** the built-in image tool, offered while an image model is chosen */

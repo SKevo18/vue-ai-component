@@ -39,15 +39,20 @@ describe("aspectRatio", () => {
 
 describe("geminiSpeechBody", () => {
   const style = "Read it like a sleepy otter";
-  const parts = (model: string) => (geminiSpeechBody({ model, text: "Zorp blip.", instructions: style }) as { contents: { parts: unknown[] }[] }).contents[0]?.parts;
+  type Body = { contents: { parts: unknown[] }[]; generationConfig: { speechConfig: { voiceConfig: unknown } } };
+  const body = (model: string) => geminiSpeechBody({ model, text: "Zorp blip.", instructions: style, voice: "Glorp" }) as Body;
 
-  it("keeps the style out of the spoken text of models that read it verbatim", () => {
-    expect(parts("gemini-3.8-flash-tts")).toEqual([{ text: "Zorp blip.", speech_metadata: { style } }]);
-    expect(parts("gemini-4.0-flash-lite-tts")).toEqual([{ text: "Zorp blip.", speech_metadata: { style } }]);
+  it("keeps the style out of the spoken text of models that read it verbatim and names their voice directly", () => {
+    for (const model of ["gemini-3.8-flash-tts", "gemini-4.0-flash-lite-tts"]) {
+      expect(body(model).contents[0]?.parts).toEqual([{ text: "Zorp blip.", speech_metadata: { style } }]);
+      expect(body(model).generationConfig.speechConfig.voiceConfig).toEqual({ voice: "Glorp" });
+    }
   });
 
-  it("leads the text with the style for earlier models", () => {
-    expect(parts("gemini-2.5-flash-preview-tts")).toEqual([{ text: `${style}: Zorp blip.` }]);
-    expect(parts("gemini-3.1-flash-tts-preview")).toEqual([{ text: `${style}: Zorp blip.` }]);
+  it("leads the text with the style for earlier models and names a prebuilt voice", () => {
+    for (const model of ["gemini-2.5-flash-preview-tts", "gemini-3.1-flash-tts-preview"]) {
+      expect(body(model).contents[0]?.parts).toEqual([{ text: `${style}: Zorp blip.` }]);
+      expect(body(model).generationConfig.speechConfig.voiceConfig).toEqual({ prebuiltVoiceConfig: { voiceName: "Glorp" } });
+    }
   });
 });
