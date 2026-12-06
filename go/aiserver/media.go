@@ -19,7 +19,7 @@ const maxMediaBody = 32 << 20
 
 var (
 	imageSize = regexp.MustCompile(`^(auto|\d{2,5}x\d{2,5})$`)
-	voiceName = regexp.MustCompile(`^[A-Za-z0-9_-]{1,40}$`)
+	voiceName = regexp.MustCompile(`^[A-Za-z0-9_.:-]{1,80}$`)
 	pcmRate   = regexp.MustCompile(`rate=(\d+)`)
 )
 
@@ -35,8 +35,8 @@ type imager interface {
 type speaker interface {
 	speechModels(ctx context.Context, h *Handler, c *Credential) ([]modelInfo, error)
 	synthesizeSpeech(ctx context.Context, h *Handler, c *Credential, in speechRequest) (media, error)
-	// voices are the voices of a speech model, the default first.
-	voices(model string) []string
+	// voices are the voices of a speech model, the default first. c carries the site settings' base URL.
+	voices(ctx context.Context, h *Handler, c *Credential, model string) []string
 }
 
 // imageRequest is the body of POST {service}/images. Its JSON is also the OpenAI Images API body without n.

@@ -283,8 +283,10 @@ func (f *Vendors) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 }
 
-// Keys plays the OpenAI, Anthropic and Gemini key APIs and accepts the key "good". A chat request whose body
-// contains "fail" answers 429.
+// Keys plays the OpenAI, Anthropic, Gemini and OpenRouter key APIs and accepts the key "good". A chat request whose
+// body contains "fail" answers 429. OpenRouter lives under /openrouter with the chat model openai/gpt-5, the image
+// model google/gemini-3.1-flash-image and the speech models google/gemini-3.8-flash-tts (pcm or wav, with
+// instructions) and elevenlabs/eleven-multilingual-v2 (mp3 or pcm).
 type Keys struct {
 	URL string
 
@@ -305,7 +307,7 @@ func NewKeys(t TB) *Keys {
 
 // BaseURLs points the key vendor origins at the fake.
 func (f *Keys) BaseURLs() map[string]string {
-	return map[string]string{"openai": f.URL, "anthropic": f.URL, "gemini": f.URL}
+	return map[string]string{"openai": f.URL, "anthropic": f.URL, "gemini": f.URL, "openrouter": f.URL + "/openrouter"}
 }
 
 // ServeHTTP implements http.Handler.
@@ -321,6 +323,9 @@ func (f *Keys) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			status = http.StatusBadRequest
 		}
 		writeJSON(w, status, map[string]any{"error": map[string]string{"type": "authentication_error", "message": "invalid key"}})
+		return
+	}
+	if openRouter(w, r.URL.Path, f.Body) {
 		return
 	}
 	switch {
@@ -362,6 +367,50 @@ func (f *Keys) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		w.(http.Flusher).Flush()
 		_, _ = w.Write([]byte("data: [DONE]\n\n"))
 	}
+}
+
+// openRouter answers the OpenRouter routes of Keys other than chat and reports whether it did.
+func openRouter(w http.ResponseWriter, path string, body []byte) bool {
+	speech := func(id, name string, voices, formats []string, instructions bool) map[string]any {
+		params := map[string]any{"voice": map[string]any{"type": "enum", "values": voices}, "response_format": map[string]any{"type": "enum", "values": formats}}
+		if instructions {
+			params["instructions"] = map[string]string{"type": "unknown"}
+		}
+		return map[string]any{"id": id, "name": name, "output_modalities": []any{map[string]any{"type": "speech", "supported_parameters": params}}}
+	}
+	switch path {
+	case "/openrouter/v1/models/user":
+		writeJSON(w, 200, map[string]any{"data": []any{map[string]any{"id": "openai/gpt-5", "name": "OpenAI: GPT-5", "architecture": map[string]any{"output_modalities": []string{"text"}}, "supported_parameters": []string{"tools"}}}})
+	case "/openrouter/v1/images/models":
+		writeJSON(w, 200, map[string]any{"data": []any{map[string]string{"id": "google/gemini-3.1-flash-image", "name": "Google: Nano Banana"}}})
+	case "/openrouter/v1/images":
+		images(w, body)
+	case "/openrouter/v1/audio/speech/models":
+		writeJSON(w, 200, map[string]any{"data": []any{
+			speech("google/gemini-3.8-flash-tts", "Google: Gemini 3.8 Flash TTS", []string{"Kore", "Charon"}, []string{"pcm", "wav"}, true),
+			speech("elevenlabs/eleven-multilingual-v2", "ElevenLabs: Multilingual v2", []string{"george", "sarah"}, []string{"mp3", "pcm"}, false),
+		}})
+	case "/openrouter/v1/audio/speech":
+		var in struct {
+			Format string `json:"response_format"`
+		}
+		_ = json.Unmarshal(body, &in)
+		switch in.Format {
+		case "mp3":
+			w.Header().Set("Content-Type", "audio/mpeg")
+			_, _ = w.Write([]byte(Speech))
+		case "wav":
+			w.Header().Set("Content-Type", "audio/wav")
+			_, _ = w.Write([]byte(Speech))
+		default:
+			pcm, _ := base64.StdEncoding.DecodeString(PCM)
+			w.Header().Set("Content-Type", "audio/pcm;rate=24000;channels=1")
+			_, _ = w.Write(pcm)
+		}
+	default:
+		return false
+	}
+	return true
 }
 
 // Issuer plays auth.openai.com and api.openai.com for Sign in with ChatGPT: the token exchange with PKCE and

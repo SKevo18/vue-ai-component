@@ -5,6 +5,7 @@ import type { Ai } from "../ai";
 import { clipboardSignInCode, pastedSignInCode } from "../backend/login";
 import type { AiConnection } from "../backend/types";
 import { errorText } from "../core/types";
+import { NO_AUTOFILL } from "../ui/autofill";
 import { safeLink } from "../ui/links";
 import { vTooltip } from "../ui/tooltip";
 
@@ -195,12 +196,13 @@ onBeforeUnmount(reset);
       <div class="ai-paste">
         <input
           v-model="pasted"
+          type="text"
           class="ai-input ai-mono"
           :placeholder="t('connections.pastePlaceholder')"
           :aria-label="t('connections.pastePlaceholder')"
-          autocomplete="off"
           autocapitalize="off"
           spellcheck="false"
+          v-bind="NO_AUTOFILL"
           @input="onInput"
           @keydown.enter.prevent="pastedSignInCode(pasted) && submit(pastedSignInCode(pasted)!)"
         />

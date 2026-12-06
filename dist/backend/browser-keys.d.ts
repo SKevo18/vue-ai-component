@@ -7,6 +7,10 @@ export interface BrowserKeysOptions {
     /** the offered key services in this order, default all of them */
     services?: KeyServiceId[];
     fetch?: typeof fetch;
+    /** the app's address, sent to OpenRouter as HTTP-Referer for attribution. Default the page's origin. */
+    appUrl?: string;
+    /** the app's name, sent to OpenRouter as X-OpenRouter-Title for attribution */
+    appName?: string;
 }
 export type BrowserKeys = AiBackend & MediaBackend & KeyPools & Required<Pick<AiBackend, "clearBrowserKeys">>;
 /**

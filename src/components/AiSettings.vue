@@ -6,6 +6,7 @@ import type { KeyServiceId } from "../backend/services";
 import { hasKeyPools, type BrowserPool } from "../backend/types";
 import { errorText } from "../core/types";
 import { usableConnections } from "../harness/connections";
+import { NO_AUTOFILL } from "../ui/autofill";
 import { useAiInstance } from "../ui/composables";
 import AiKeyPoolCard from "./AiKeyPoolCard.vue";
 import AiLoginCard from "./AiLoginCard.vue";
@@ -196,21 +197,21 @@ onMounted(() => void ai.init().then(() => ai.refreshConnections()));
         <div v-if="ai.connection" class="ai-field">
           <label class="ai-field-label" for="ai-settings-model">{{ t("connections.model") }}</label>
           <div class="ai-model-row">
-            <select id="ai-settings-model" class="ai-input" :value="ai.model" @change="pickModel">
+            <select id="ai-settings-model" class="ai-input" :value="ai.model" v-bind="NO_AUTOFILL" @change="pickModel">
               <option v-if="!models?.items.some((m) => m.id === ai.model)" :value="ai.model">{{ ai.model || t("model.choose") }}</option>
               <option v-for="m in models?.items ?? []" :key="m.id" :value="m.id">{{ m.name || m.id }}</option>
             </select>
             <span v-if="models?.loading" class="ai-spinner" />
           </div>
           <form class="ai-model-row" @submit.prevent="useCustom">
-            <input v-model="customModel" class="ai-input" :placeholder="t('model.customPlaceholder')" :aria-label="t('model.customPlaceholder')" />
+            <input v-model="customModel" type="text" spellcheck="false" class="ai-input" :placeholder="t('model.customPlaceholder')" :aria-label="t('model.customPlaceholder')" v-bind="NO_AUTOFILL" />
             <button type="submit" class="ai-btn ai-sm" :disabled="!customModel.trim()">{{ t("connections.save") }}</button>
           </form>
           <p v-if="models?.error" class="ai-card-error">{{ models.error }}</p>
         </div>
         <div v-if="imageGroups.length" class="ai-field">
           <label class="ai-field-label" for="ai-settings-image">{{ t("media.images") }}</label>
-          <select id="ai-settings-image" class="ai-input" :value="imageValue" @change="pickMedia($event, ai.selectImageModel)">
+          <select id="ai-settings-image" class="ai-input" :value="imageValue" v-bind="NO_AUTOFILL" @change="pickMedia($event, ai.selectImageModel)">
             <option value="">{{ t("media.off") }}</option>
             <optgroup v-for="g in imageGroups" :key="g.connection.id" :label="g.connection.name">
               <option v-for="m in g.items" :key="m.id" :value="choiceKey(g.connection.id, m.id)">{{ m.name || m.id }}</option>
@@ -220,13 +221,13 @@ onMounted(() => void ai.init().then(() => ai.refreshConnections()));
         <div v-if="speechGroups.length" class="ai-field">
           <label class="ai-field-label" for="ai-settings-speech">{{ t("media.speech") }}</label>
           <div class="ai-model-row">
-            <select id="ai-settings-speech" class="ai-input" :value="speechValue" @change="pickMedia($event, ai.selectSpeechModel)">
+            <select id="ai-settings-speech" class="ai-input" :value="speechValue" v-bind="NO_AUTOFILL" @change="pickMedia($event, ai.selectSpeechModel)">
               <option value="">{{ t("media.off") }}</option>
               <optgroup v-for="g in speechGroups" :key="g.connection.id" :label="g.connection.name">
                 <option v-for="m in g.items" :key="m.id" :value="choiceKey(g.connection.id, m.id)">{{ m.name || m.id }}</option>
               </optgroup>
             </select>
-            <select v-if="ai.speechReady && ai.speechVoices.length" class="ai-input" :aria-label="t('media.voice')" :value="ai.speechVoice" @change="ai.selectSpeechVoice(($event.target as HTMLSelectElement).value)">
+            <select v-if="ai.speechReady && ai.speechVoices.length" class="ai-input" :aria-label="t('media.voice')" :value="ai.speechVoice" v-bind="NO_AUTOFILL" @change="ai.selectSpeechVoice(($event.target as HTMLSelectElement).value)">
               <option v-for="v in ai.speechVoices" :key="v" :value="v">{{ v }}</option>
             </select>
           </div>

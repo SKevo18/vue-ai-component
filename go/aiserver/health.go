@@ -16,6 +16,9 @@ import (
 const (
 	// limitedFor is how long a 429 without a usable retry time benches a key or model.
 	limitedFor = 10 * time.Minute
+	// unpaidFor is how long a 402 benches a model, or the key when the request names none. An account without
+	// credits often still serves free models, so a 402 does not mark the key invalid.
+	unpaidFor = time.Hour
 	// okEvery is how often a 2xx refreshes the stored time of a key that is already ok.
 	okEvery = time.Minute
 )
@@ -29,8 +32,8 @@ var (
 var keyRejections = [][]byte{[]byte("API_KEY_INVALID"), []byte("API key not valid"), []byte("API key expired")}
 
 // judge reads the outcome of a site attempt for model, empty when the request names none. It reports whether the
-// next key gets a turn and returns the change of the key's status, nil when it stays. A 429 limits only the model,
-// unless the request names none or the vendor reports the key's quota as spent.
+// next key gets a turn and returns the change of the key's status, nil when it stays. A 429 or 402 limits only the
+// model, unless the request names none or the vendor reports the key's quota as spent.
 func judge(err error, prev keyStatus, model string, now time.Time) (bool, func(*keyStatus)) {
 	now = now.UTC().Truncate(time.Second)
 	if err == nil {
@@ -46,20 +49,24 @@ func judge(err error, prev keyStatus, model string, now time.Time) (bool, func(*
 	if ge, ok := errors.AsType[*grantError](err); ok {
 		code, reason := keyCode(ge), keyReason(ge)
 		switch {
-		case ge.code == "insufficient_quota" || ge.status == http.StatusTooManyRequests && model == "":
-			until := retryAt(ge, now)
-			return true, func(s *keyStatus) {
-				*s = keyStatus{State: stateLimited, Code: code, Reason: reason, At: now, Until: until, Models: s.Models}
+		case ge.status == http.StatusTooManyRequests || ge.status == http.StatusPaymentRequired || ge.code == "insufficient_quota":
+			until := now.Add(unpaidFor)
+			if ge.status != http.StatusPaymentRequired {
+				until = retryAt(ge, now)
 			}
-		case ge.status == http.StatusTooManyRequests:
-			limit := modelLimit{Until: retryAt(ge, now), Code: code, Reason: reason, At: now}
+			if model == "" || ge.code == "insufficient_quota" {
+				return true, func(s *keyStatus) {
+					*s = keyStatus{State: stateLimited, Code: code, Reason: reason, At: now, Until: until, Models: s.Models}
+				}
+			}
+			limit := modelLimit{Until: until, Code: code, Reason: reason, At: now}
 			return true, func(s *keyStatus) {
 				if s.Models == nil {
 					s.Models = map[string]modelLimit{}
 				}
 				s.Models[model] = limit
 			}
-		case ge.status == http.StatusUnauthorized || ge.status == http.StatusPaymentRequired || ge.status == http.StatusForbidden || ge.status == http.StatusBadRequest && keyRejected(ge.body):
+		case ge.status == http.StatusUnauthorized || ge.status == http.StatusForbidden || ge.status == http.StatusBadRequest && keyRejected(ge.body):
 			return true, func(s *keyStatus) {
 				*s = keyStatus{State: stateInvalid, Code: code, Reason: reason, At: now, Models: s.Models}
 			}
@@ -219,7 +226,8 @@ func (h *Handler) recordHealth(ctx context.Context, svc string, changes map[stri
 // siteModels lists the models of a use of the target's site pool. The allowlist answers when there is one, else
 // the vendor's list through a usable key. raw always asks the vendor and leaves the voices as they are.
 func (h *Handler) siteModels(ctx context.Context, t *target, use string, raw bool) ([]modelInfo, error) {
-	us := t.site.settings(t.service).use(use)
+	set := t.site.settings(t.service)
+	us := set.use(use)
 	sp, speech := t.vendor.(speaker)
 	speech = speech && use == useSpeech
 	var list []modelInfo
@@ -228,7 +236,7 @@ func (h *Handler) siteModels(ctx context.Context, t *target, use string, raw boo
 		for _, id := range ids {
 			m := modelInfo{ID: id, Name: id}
 			if speech {
-				m.Voices = sp.voices(id)
+				m.Voices = sp.voices(ctx, h, &Credential{base: set.BaseURL}, id)
 			}
 			list = append(list, m)
 		}

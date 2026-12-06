@@ -133,7 +133,9 @@ export class ResponsesStream implements StreamParser {
           onDelta?.(ev.delta, "text");
         }
         return;
+      // OpenAI streams reasoning summaries, OpenRouter's other models stream the reasoning text itself
       case "response.reasoning_summary_text.delta":
+      case "response.reasoning_text.delta":
         if (ev.delta) {
           this.reasoning += ev.delta;
           onDelta?.(ev.delta, "reasoning");

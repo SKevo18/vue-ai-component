@@ -4,6 +4,7 @@ import { ref } from "vue";
 import type { KeyStatus } from "../backend/services";
 import { errorText } from "../core/types";
 import type { Translate } from "../i18n";
+import { NO_AUTOFILL } from "../ui/autofill";
 import { relativeTime } from "../ui/labels";
 import { vTooltip } from "../ui/tooltip";
 import AiSwitch from "./AiSwitch.vue";
@@ -109,19 +110,22 @@ async function submit() {
       </li>
     </ul>
     <p v-else class="ai-settings-hint ai-keys-empty">{{ t("keys.none") }}</p>
-    <form v-if="add" class="ai-key-add" @submit.prevent="submit">
-      <input v-model="label" class="ai-input ai-key-add-label" maxlength="80" :placeholder="t('keys.labelPlaceholder')" :aria-label="t('keys.label')" :disabled="adding || busy" />
+    <form v-if="add" class="ai-key-add" v-bind="NO_AUTOFILL" @submit.prevent="submit">
+      <input v-model="label" type="text" class="ai-input ai-key-add-label" maxlength="80" :placeholder="t('keys.labelPlaceholder')" :aria-label="t('keys.label')" :disabled="adding || busy" v-bind="NO_AUTOFILL" />
       <div class="ai-paste ai-key-add-secret">
+        <!-- a text input masked by CSS, so browsers do not take it for a password field -->
         <input
           v-model="secret"
+          type="text"
           class="ai-input ai-mono"
-          :type="visible ? 'text' : 'password'"
+          :class="{ 'ai-masked': !visible && secret }"
           maxlength="512"
           :placeholder="t('keys.secretPlaceholder')"
           :aria-label="t('keys.secretPlaceholder')"
-          autocomplete="off"
           spellcheck="false"
+          autocapitalize="off"
           :disabled="adding || busy"
+          v-bind="NO_AUTOFILL"
         />
         <button v-tooltip="visible ? t('connections.hideKey') : t('connections.showKey')" type="button" class="ai-icon-btn" :aria-label="visible ? t('connections.hideKey') : t('connections.showKey')" :aria-pressed="visible" @click="visible = !visible">
           <EyeOff v-if="visible" /><Eye v-else />

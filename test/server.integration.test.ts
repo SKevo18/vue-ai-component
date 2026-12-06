@@ -33,6 +33,7 @@ describe.skipIf(!go)("createServerBackend against the Go aiserver handler", () =
       ["site:openai-platform", "site", "OpenAI Platform", true, true],
       ["site:anthropic-claude-platform", "site", "Claude Platform", true, true],
       ["site:google-studio", "site", "Google AI Studio", true, true],
+      ["site:openrouter", "site", "OpenRouter", true, true],
     ]);
     expect(list.find((c) => c.id === "openai-codex")).toMatchObject({ login: "device", dialect: "responses" });
     const named = await backend("ollie", { services: [{ id: "openai-codex", name: "ChatGPT" }, "google-studio"] }).connections();

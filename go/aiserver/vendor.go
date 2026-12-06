@@ -105,19 +105,25 @@ func (h *Handler) vendorDecode(req *http.Request, out any, limit int64) error {
 
 // vendorBytes sends a vendor request and returns its 2xx body, at most limit bytes. Errors are vendorDo's.
 func (h *Handler) vendorBytes(req *http.Request, limit int64) ([]byte, error) {
+	body, _, err := h.vendorAnswer(req, limit)
+	return body, err
+}
+
+// vendorAnswer is vendorBytes that also returns the response headers.
+func (h *Handler) vendorAnswer(req *http.Request, limit int64) ([]byte, http.Header, error) {
 	resp, err := h.client.Do(req)
 	if err != nil {
 		if req.Context().Err() != nil {
-			return nil, req.Context().Err()
+			return nil, nil, req.Context().Err()
 		}
 		h.log.Error("ai vendor request failed", "url", req.URL.Redacted(), "err", err)
-		return nil, errUpstream("The AI provider did not respond.")
+		return nil, nil, errUpstream("The AI provider did not respond.")
 	}
 	defer func() { _ = resp.Body.Close() }()
 	body, err := io.ReadAll(io.LimitReader(resp.Body, limit+1))
 	if err != nil {
 		h.log.Error("ai vendor response failed", "url", req.URL.Redacted(), "err", err)
-		return nil, errUpstream("The AI provider did not respond.")
+		return nil, nil, errUpstream("The AI provider did not respond.")
 	}
 	if resp.StatusCode >= 300 {
 		body = body[:min(int64(len(body)), limit, maxErrorBody)]
@@ -125,13 +131,13 @@ func (h *Handler) vendorBytes(req *http.Request, limit int64) ([]byte, error) {
 		if code == "" {
 			code = strconv.Itoa(resp.StatusCode)
 		}
-		return nil, &grantError{status: resp.StatusCode, code: code, message: msg, header: resp.Header, body: body}
+		return nil, nil, &grantError{status: resp.StatusCode, code: code, message: msg, header: resp.Header, body: body}
 	}
 	if int64(len(body)) > limit {
 		h.log.Error("ai vendor response too large", "url", req.URL.Redacted(), "limit", limit)
-		return nil, errUpstream("The AI provider's answer is too large.")
+		return nil, nil, errUpstream("The AI provider's answer is too large.")
 	}
-	return body, nil
+	return body, resp.Header, nil
 }
 
 // vendorError reads the error code and message of the shapes the vendors use: OAuth {"error": "x",

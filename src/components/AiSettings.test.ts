@@ -64,12 +64,12 @@ describe("AiSettings", () => {
     expect(pool().get(".ai-health").text()).toBe("Invalid");
     expect(pool().get(".ai-key-reason").text()).toBe("Incorrect API key provided.");
     await pool().get('input[aria-label="Label"]').setValue("Burrow");
-    await pool().get('input[type="password"]').setValue("sk-otter-fresh");
+    await pool().get('input[aria-label="Paste the API key"]').setValue("sk-otter-fresh");
     await pool().get("form.ai-key-add").trigger("submit");
     await flushPromises();
     expect(pool().findAll(".ai-key-label").map((l) => l.text())).toEqual(["Den", "Burrow"]);
     expect(pool().findAll(".ai-health").map((h) => h.text())).toEqual(["Invalid", "Works"]);
-    expect(pool().get('input[type="password"]').element).toHaveProperty("value", "");
+    expect(pool().get('input[aria-label="Paste the API key"]').element).toHaveProperty("value", "");
     expect(ai.connection?.id).toBe("openai-platform");
     await pool().findAll('input[role="switch"]').at(1)?.setValue(false);
     await flushPromises();
@@ -143,5 +143,28 @@ describe("AiSettings", () => {
     await flushPromises();
     expect(keysOnly.get<HTMLDetailsElement>("details.ai-settings-keys").element.open).toBe(true);
     keysOnly.unmount();
+  });
+});
+
+describe("AiSettings autofill", () => {
+  it("renders no password field and keeps every input away from browser and password manager autofill", async () => {
+    const storage = memoryStorage();
+    storage.setItem("ai:services", JSON.stringify({ "openai-platform": { keys: [{ id: "a", label: "Den", key: "sk-otter-1234567890", enabled: true, status: { state: "ok" } }], settings: {} } }));
+    const fetch = vi.fn<typeof globalThis.fetch>(async () => new Response(JSON.stringify({ data: [{ id: "gpt-otter" }] }), { headers: { "Content-Type": "application/json" } }));
+    const ai = settings(mergeBackends(plain([connection({ id: "otter-plan", kind: "subscription", login: "paste", name: "Otter plan" })]), createBrowserKeys({ storage, fetch })));
+    const wrapper = mount(AiSettings, { props: { ai } });
+    await flushPromises();
+    const secret = wrapper.get('input[aria-label="Paste the API key"]');
+    await secret.setValue("sk-otter-typed");
+    expect(secret.classes()).toContain("ai-masked");
+    await wrapper.get('button[aria-label="Show key"]').trigger("click");
+    expect(secret.classes()).not.toContain("ai-masked");
+    const fields = wrapper.findAll("input, textarea, select");
+    expect(fields.length).toBeGreaterThan(10);
+    for (const f of fields) {
+      expect(f.attributes("type")).not.toBe("password");
+      expect(f.attributes()).toMatchObject({ autocomplete: "off", "data-1p-ignore": "", "data-lpignore": "true", "data-bwignore": "", "data-form-type": "other" });
+    }
+    wrapper.unmount();
   });
 });

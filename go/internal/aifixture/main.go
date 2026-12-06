@@ -4,8 +4,9 @@
 //
 // The site document turns every sign-in on, and Allowed keeps google-antigravity off. The fake key vendor accepts
 // only the secret "good". openai-platform has the admin keys "good" (Otter) and "bad" (Badger), google-studio "good"
-// (Heron) and anthropic-claude-platform the env key "good". The user "admin" is the site admin, "mole" may not use
-// site keys and "vole" hits a daily limit (429 daily_limit) on every site request that makes something.
+// (Heron), openrouter "good" (Ferret) and anthropic-claude-platform the env key "good". The user "admin" is the
+// site admin, "mole" may not use site keys and "vole" hits a daily limit (429 daily_limit) on every site request
+// that makes something.
 //
 // POST /fake/vendors {"approved", "challenge"} steers the subscription fake and POST /fake/site/reset restores the
 // seeded site document. It prints "listening <url>" when ready.
@@ -107,7 +108,8 @@ const siteSeed = `{"version":1,
 	"logins":{"openai-oauth":true,"openai-codex":true,"anthropic-claude-code":true,"google-antigravity":true},
 	"services":{
 		"openai-platform":{"keys":[{"id":"otter","label":"Otter","enabled":true,"secret":"good"},{"id":"badger","label":"Badger","enabled":true,"secret":"bad"}]},
-		"google-studio":{"keys":[{"id":"heron","label":"Heron","enabled":true,"secret":"good"}]}}}`
+		"google-studio":{"keys":[{"id":"heron","label":"Heron","enabled":true,"secret":"good"}]},
+		"openrouter":{"keys":[{"id":"ferret","label":"Ferret","enabled":true,"secret":"good"}]}}}`
 
 // site keeps the site document in memory.
 type site struct {

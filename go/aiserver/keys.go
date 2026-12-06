@@ -23,7 +23,7 @@ const (
 var (
 	openaiChat    = regexp.MustCompile(`^(gpt-|chatgpt-|o\d)`)
 	openaiNonChat = regexp.MustCompile(`image|realtime|audio|tts|transcribe|search|instruct|embedding|moderation`)
-	modelID       = regexp.MustCompile(`^[A-Za-z0-9._-]+$`)
+	modelID       = regexp.MustCompile(`^[A-Za-z0-9._:/-]{1,200}$`)
 )
 
 type openaiVendor struct{}
@@ -109,7 +109,9 @@ func keyRequest(ctx context.Context, c *Credential, endpoint string, body any) (
 	return newJSONRequest(ctx, http.MethodPost, endpoint, merged)
 }
 
-func (openaiVendor) voices(model string) []string { return openaiSpeechVoices(model) }
+func (openaiVendor) voices(_ context.Context, _ *Handler, _ *Credential, model string) []string {
+	return openaiSpeechVoices(model)
+}
 
 func (openaiVendor) generateImage(ctx context.Context, h *Handler, c *Credential, in imageRequest) (media, error) {
 	req, err := keyRequest(ctx, c, h.keyBase(c, "openai", openaiDefaultAPI)+"/v1/images/generations", openaiImageBody(in))
@@ -240,7 +242,9 @@ func (geminiVendor) speechModels(ctx context.Context, h *Handler, c *Credential)
 	return list, err
 }
 
-func (geminiVendor) voices(string) []string { return geminiVoices }
+func (geminiVendor) voices(context.Context, *Handler, *Credential, string) []string {
+	return geminiVoices
+}
 
 // geminiGenerate is a generateContent request of the model.
 func geminiGenerate(ctx context.Context, h *Handler, c *Credential, model string, body any) (*http.Request, error) {

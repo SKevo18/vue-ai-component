@@ -31,8 +31,8 @@ type SiteStore interface {
 	SaveSite(ctx context.Context, doc []byte) error
 }
 
-// EnvKeys reads AI_KEYS_OPENAI_PLATFORM, AI_KEYS_ANTHROPIC_CLAUDE_PLATFORM and AI_KEYS_GOOGLE_STUDIO, each a
-// comma-separated list of keys.
+// EnvKeys reads AI_KEYS_OPENAI_PLATFORM, AI_KEYS_ANTHROPIC_CLAUDE_PLATFORM, AI_KEYS_GOOGLE_STUDIO and
+// AI_KEYS_OPENROUTER, each a comma-separated list of keys.
 func EnvKeys(getenv func(string) string) map[string][]string {
 	out := map[string][]string{}
 	for _, svc := range keyServices {

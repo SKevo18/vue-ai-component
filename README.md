@@ -65,6 +65,7 @@ Every model vendor the package talks to is a service with a fixed id, listed in 
 | `openai-platform` | key | OpenAI Platform |
 | `anthropic-claude-platform` | key | Claude Platform |
 | `google-studio` | key | Google AI Studio |
+| `openrouter` | key | OpenRouter |
 | `openai-oauth` | login | ChatGPT |
 | `openai-codex` | login | ChatGPT (Codex) |
 | `anthropic-claude-code` | login | Claude Code |
@@ -89,7 +90,8 @@ Requests take the usable keys of a service in turn. A key is skipped while it is
 | answer | key | then |
 |---|---|---|
 | 2xx | `ok` | answer |
-| 401, 402, 403, or a 400 that says the key is invalid (Gemini `API_KEY_INVALID`) | `invalid` with the vendor's code and reason, until the key is switched back on or checked | next key |
+| 401, 403, or a 400 that says the key is invalid (Gemini `API_KEY_INVALID`) | `invalid` with the vendor's code and reason, until the key is switched back on or checked | next key |
+| 402 | limited for the requested model for an hour with the vendor's reason, the whole key without a model | next key |
 | 429 | limited for the requested model in `status.models[model]`, until Retry-After, else Google's RetryInfo delay, else for 10 minutes. The whole key is `limited` for `insufficient_quota` and for requests without a model | next key |
 | 5xx or a network error | unchanged | next key |
 | any other 4xx | unchanged | answered as is |
@@ -142,6 +144,7 @@ Read-only site keys come from the environment, each variable a comma-separated l
 AI_KEYS_OPENAI_PLATFORM=sk-one,sk-two
 AI_KEYS_ANTHROPIC_CLAUDE_PLATFORM=sk-ant-one
 AI_KEYS_GOOGLE_STUDIO=AIza-one
+AI_KEYS_OPENROUTER=sk-or-one
 ```
 
 Admins can switch env keys off but cannot remove them. The routes, relative to `Prefix`:
@@ -200,6 +203,10 @@ interface AiBackend {
 ```
 
 OpenAI Platform keys make images with the `gpt-image-*` models (`/v1/images/generations`) and speak with the `tts` models (MP3 from `/v1/audio/speech`, `instructions` only for the gpt-4o voices). Google AI Studio keys make images with the generateContent models that have `image` in the id (the size mapped to the nearest of 1:1, 16:9, 9:16, 3:2 and 2:3) and speak with the models that have `tts` in the id (the instructions put in front of the text as a style line, the PCM answer wrapped as WAV). Claude Platform keys make neither. A custom backend may answer raw `audio/L16` PCM, which the harness wraps as WAV too.
+
+OpenRouter keys chat through its Responses API (`/api/v1/responses`, always with `store: false` and without `previous_response_id`, since OpenRouter keeps no state) with the models of `/api/v1/models/user` that write text and call tools. That list needs the key, so it also checks new keys. They make images through `/api/v1/images` with the models of `/api/v1/images/models` that take a text prompt, the size sent as the nearest aspect ratio. They speak through `/api/v1/audio/speech` with the models of the public `/api/v1/audio/speech/models`, which list the voices and formats and are kept for 5 minutes. A request asks for MP3 where the model has it, else WAV, else PCM that the harness wraps as WAV, and sends `instructions` only to models that take them. `createBrowserKeys({ appUrl, appName })` sets the `HTTP-Referer` and `X-OpenRouter-Title` attribution headers (`appUrl` defaults to the page's origin).
+
+A 402 (no credits) limits the key for the requested model for an hour, for every service, and for the whole key when the request named no model.
 
 The Codex sign-in makes images with `gpt-image-2` through the ChatGPT backend's Codex images endpoint, and Sign in with ChatGPT through the Images API with its plan token. A service without the feature answers 404 `not_supported`, which the browser reads as no models. Vendor refusals keep their status and code, so a blocked prompt or a rate limit reads as such.
 

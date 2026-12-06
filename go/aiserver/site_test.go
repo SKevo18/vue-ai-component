@@ -635,10 +635,25 @@ func TestSiteGates(t *testing.T) {
 	e.expect(e.call("admin", http.MethodPut, "/admin/site", `{"logins":{"anthropic-claude-code":true}}`), http.StatusUnprocessableEntity, `"logins.anthropic-claude-code"`, "a sign-in not offered")
 }
 
+// A 402 of a request without a model, like the admin check's model list, benches the whole key for an hour.
+func TestSitePaymentRequiredWithoutModel(t *testing.T) {
+	f := newFakeVendor(t)
+	f.setScript(func(string, []byte) *answer {
+		return refusal(402, `{"error":{"code":402,"message":"Insufficient credits."}}`)
+	})
+	e := newSiteEnv(t, keysDoc(aiserver.OpenAIPlatform, "sk-otter-1"), nil, f.urls())
+	start := time.Now()
+	e.expect(e.call("admin", http.MethodPost, "/admin/site/openai-platform/check", ""), http.StatusOK, `"state":"limited"`, "check")
+	st := e.key(aiserver.OpenAIPlatform, "k1").Status
+	if st.Code != "402" || st.Reason != "Insufficient credits." || st.Until.Before(start.Add(59*time.Minute)) || st.Until.After(start.Add(61*time.Minute)) || st.Models != nil {
+		t.Fatalf("status = %+v", st)
+	}
+}
+
 func TestEnvKeys(t *testing.T) {
-	env := map[string]string{"AI_KEYS_OPENAI_PLATFORM": " sk-otter-1, ,sk-otter-2", "AI_KEYS_GOOGLE_STUDIO": "AIza-heron"}
+	env := map[string]string{"AI_KEYS_OPENAI_PLATFORM": " sk-otter-1, ,sk-otter-2", "AI_KEYS_GOOGLE_STUDIO": "AIza-heron", "AI_KEYS_OPENROUTER": "sk-or-otter"}
 	got := aiserver.EnvKeys(func(k string) string { return env[k] })
-	want := map[string][]string{aiserver.OpenAIPlatform: {"sk-otter-1", "sk-otter-2"}, aiserver.GoogleStudio: {"AIza-heron"}}
+	want := map[string][]string{aiserver.OpenAIPlatform: {"sk-otter-1", "sk-otter-2"}, aiserver.GoogleStudio: {"AIza-heron"}, aiserver.OpenRouter: {"sk-or-otter"}}
 	if !reflect.DeepEqual(got, want) {
 		t.Fatalf("EnvKeys = %v, want %v", got, want)
 	}

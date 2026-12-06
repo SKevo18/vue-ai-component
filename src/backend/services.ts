@@ -1,7 +1,7 @@
 import { retryAfter } from "../core/sse";
 import type { Dialect } from "../core/types";
 
-export type KeyServiceId = "openai-platform" | "anthropic-claude-platform" | "google-studio";
+export type KeyServiceId = "openai-platform" | "anthropic-claude-platform" | "google-studio" | "openrouter";
 export type LoginServiceId = "openai-oauth" | "openai-codex" | "anthropic-claude-code" | "google-antigravity";
 export type ServiceId = KeyServiceId | LoginServiceId;
 
@@ -43,6 +43,15 @@ export const SERVICES: readonly ServiceInfo[] = [
     keysUrl: "https://aistudio.google.com/apikey",
     docsUrl: "https://ai.google.dev/gemini-api/docs",
     usageUrl: "https://aistudio.google.com/usage",
+  },
+  {
+    id: "openrouter",
+    kind: "key",
+    name: "OpenRouter",
+    dialect: "responses",
+    keysUrl: "https://openrouter.ai/settings/keys",
+    docsUrl: "https://openrouter.ai/docs",
+    usageUrl: "https://openrouter.ai/activity",
   },
   { id: "openai-oauth", kind: "login", name: "ChatGPT", dialect: "responses" },
   { id: "openai-codex", kind: "login", name: "ChatGPT (Codex)", dialect: "responses" },
@@ -222,15 +231,18 @@ function retryDelay(body: string): number | undefined {
   return undefined;
 }
 
+const PAYMENT_MS = 60 * 60 * 1000;
+
 /**
  * applies the key health table to a vendor answer for a request of `model`. A 429 limits the model when the request
  * named one, and the whole key without a model or for OpenAI `insufficient_quota`. The limit ends at Retry-After, else
- * at Google's RetryInfo delay, else after ten minutes.
+ * at Google's RetryInfo delay, else after ten minutes. A 402 (no credits for the model) limits the same way for an hour.
  */
 export function judge(status: number, headers: Headers, body: string, now: number, model?: string): Verdict {
   if (status >= 200 && status < 300) return { kind: "ok" };
   const error = vendorError(body);
-  if (status === 401 || status === 402 || status === 403 || (status === 400 && INVALID_400.test(body))) return { kind: "invalid", ...error };
+  if (status === 401 || status === 403 || (status === 400 && INVALID_400.test(body))) return { kind: "invalid", ...error };
+  if (status === 402) return { kind: "limited", until: now + PAYMENT_MS, ...error, ...(model && { model }) };
   const quota = error.code === "insufficient_quota";
   if (status === 429 || quota) {
     const delay = retryDelay(body);

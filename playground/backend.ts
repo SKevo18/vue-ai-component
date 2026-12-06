@@ -44,6 +44,7 @@ export function playgroundSiteAdmin(): SiteAdminClient {
     logins: { "openai-oauth": true, "openai-codex": false, "anthropic-claude-code": false, "google-antigravity": false },
     services: {
       "openai-platform": { keys: [], settings: {} },
+      openrouter: { keys: [], settings: {} },
       "anthropic-claude-platform": {
         keys: [{ id: "env-1a2b3c4d", label: "AI_KEYS_ANTHROPIC_CLAUDE_PLATFORM 1", hint: "sk-...x1Lm", enabled: true, source: "env", status: { state: "limited", reason: "Rate limit reached.", until: new Date(Date.now() + 5 * 60_000).toISOString() } }],
         settings: {},
@@ -56,7 +57,7 @@ export function playgroundSiteAdmin(): SiteAdminClient {
         settings: { chat: { model: "gemini-3.5-flash" }, speech: { model: "gemini-3.8-flash-tts", voice: "Charon" } },
       },
     },
-    env: { "openai-platform": "AI_KEYS_OPENAI_PLATFORM", "anthropic-claude-platform": "AI_KEYS_ANTHROPIC_CLAUDE_PLATFORM", "google-studio": "AI_KEYS_GOOGLE_STUDIO" },
+    env: { "openai-platform": "AI_KEYS_OPENAI_PLATFORM", "anthropic-claude-platform": "AI_KEYS_ANTHROPIC_CLAUDE_PLATFORM", "google-studio": "AI_KEYS_GOOGLE_STUDIO", openrouter: "AI_KEYS_OPENROUTER" },
   };
   const copy = () => structuredClone(site);
   return {

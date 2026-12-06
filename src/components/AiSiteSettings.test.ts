@@ -16,6 +16,7 @@ function site(): SiteAdmin {
       },
       "openai-platform": { keys: [], settings: {} },
       "anthropic-claude-platform": { keys: [], settings: {} },
+      openrouter: { keys: [], settings: {} },
     },
     env: { "google-studio": "AI_KEYS_GOOGLE_STUDIO" },
   };
@@ -57,7 +58,7 @@ describe("AiSiteSettings", () => {
     expect(card?.findAll('button[aria-label="Remove key"]')).toHaveLength(1);
     expect(w.get(".ai-site-bar .ai-primary").attributes("disabled")).toBeDefined();
     await card?.get('input[aria-label="Label"]').setValue("Heron");
-    await card?.get('input[type="password"]').setValue("AIza-heron-secret-1");
+    await card?.get('input[aria-label="Paste the API key"]').setValue("AIza-heron-secret-1");
     await card?.get("form.ai-key-add").trigger("submit");
     await card?.findAll('input[role="switch"]').at(1)?.setValue(false);
     await w.findAll(".ai-site-logins input").at(1)?.setValue(true);
@@ -84,7 +85,7 @@ describe("AiSiteSettings", () => {
     const w = mount(AiSiteSettings, { props: { admin: client, locale: "sk" } });
     await flushPromises();
     const card = studio(w);
-    await card?.get('input[type="password"]').setValue("AIza-too-long");
+    await card?.get('input[aria-label="Vložte API kľúč"]').setValue("AIza-too-long");
     await card?.get("form.ai-key-add").trigger("submit");
     await w.get(".ai-site-bar .ai-primary").trigger("click");
     await flushPromises();
@@ -105,6 +106,20 @@ describe("AiSiteSettings", () => {
     expect(w.get(".ai-site-bar .ai-primary").attributes("disabled")).toBeUndefined();
     await json?.setValue('{"base_url": "ftp://otter.example"}');
     expect(w.get(".ai-site-bar .ai-primary").attributes("disabled")).toBeDefined();
+    w.unmount();
+  });
+});
+
+describe("AiSiteSettings autofill", () => {
+  it("renders no password field and keeps every input away from browser and password manager autofill", async () => {
+    const w = mount(AiSiteSettings, { props: { admin: admin() } });
+    await flushPromises();
+    const fields = w.findAll("input, textarea, select");
+    expect(fields.length).toBeGreaterThan(10);
+    for (const f of fields) {
+      expect(f.attributes("type")).not.toBe("password");
+      expect(f.attributes()).toMatchObject({ autocomplete: "off", "data-1p-ignore": "", "data-lpignore": "true", "data-bwignore": "", "data-form-type": "other" });
+    }
     w.unmount();
   });
 });

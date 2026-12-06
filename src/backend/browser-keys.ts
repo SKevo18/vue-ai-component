@@ -2,6 +2,7 @@ import { base64 } from "../core/attachments";
 import { toAiError } from "../core/sse";
 import { AiError } from "../core/types";
 import { audioType, GEMINI_VOICES, geminiImageBody, geminiInline, geminiKind, geminiOrder, geminiSpeechBody, openaiImage, openaiImageBody, openaiSpeechBody, openaiSpeechModels, playableAudio, type GeminiAnswer } from "../providers/media";
+import { openrouterAudioType, openrouterChatModels, openrouterImage, openrouterImageBody, openrouterImageModels, openrouterSpeechBody, openrouterSpeechModels, openrouterSpeechOptions, type OpenRouterModel } from "../providers/openrouter";
 import { deepMerge, judge, KEY_SERVICES, nextStatus, SERVICE_INFO, settingsErrors, usableAt, usableKey, type KeyServiceId, type KeyStatus, type ServiceSettings, type ServiceUse, type Verdict } from "./services";
 import { hasKeyPools, type AiBackend, type AiConnection, type AiModel, type BrowserKey, type BrowserPool, type ChatTransport, type ImageRequest, type KeyPools, type MediaBackend, type MediaContent, type SpeechRequest } from "./types";
 
@@ -9,6 +10,7 @@ const ORIGINS: Record<KeyServiceId, string> = {
   "openai-platform": "https://api.openai.com",
   "anthropic-claude-platform": "https://api.anthropic.com",
   "google-studio": "https://generativelanguage.googleapis.com",
+  openrouter: "https://openrouter.ai/api",
 };
 
 /** the browser keys of the old single-key storage, `<prefix>key:<provider>`, and the pools they move to */
@@ -18,11 +20,22 @@ const OLD_KEYS: [string, KeyServiceId][] = [
   ["gemini", "google-studio"],
 ];
 
+/** the chat model list of each service, which also checks a key. OpenRouter's user list needs the key. */
 const MODEL_PATHS: Record<KeyServiceId, string> = {
   "openai-platform": "/v1/models",
   "anthropic-claude-platform": "/v1/models?limit=1000",
   "google-studio": "/v1beta/models?pageSize=1000",
+  openrouter: "/v1/models/user",
 };
+
+/** how long OpenRouter's speech catalog is kept */
+const SPEECH_CATALOG_MS = 5 * 60 * 1000;
+
+/** the model list of a use */
+function modelsPath(s: KeyServiceId, use: ServiceUse): string {
+  if (s !== "openrouter" || use === "chat") return MODEL_PATHS[s];
+  return use === "image" ? "/v1/images/models" : "/v1/audio/speech/models";
+}
 
 const OPENAI_SKIP = /image|realtime|audio|tts|transcribe|search|instruct|embedding|moderation|dall-e|whisper/;
 
@@ -48,6 +61,10 @@ export interface BrowserKeysOptions {
   /** the offered key services in this order, default all of them */
   services?: KeyServiceId[];
   fetch?: typeof fetch;
+  /** the app's address, sent to OpenRouter as HTTP-Referer for attribution. Default the page's origin. */
+  appUrl?: string;
+  /** the app's name, sent to OpenRouter as X-OpenRouter-Title for attribution */
+  appName?: string;
 }
 
 export type BrowserKeys = AiBackend & MediaBackend & KeyPools & Required<Pick<AiBackend, "clearBrowserKeys">>;
@@ -60,7 +77,14 @@ function newId(): string {
   return Array.from(crypto.getRandomValues(new Uint8Array(8)), (b) => b.toString(16).padStart(2, "0")).join("");
 }
 
-function headers(s: KeyServiceId, key: string): Record<string, string> {
+/** the app attribution OpenRouter asks for, both headers allowed by its CORS */
+interface App {
+  url?: string;
+  name?: string;
+}
+
+function headers(s: KeyServiceId, key: string, app: App = {}): Record<string, string> {
+  if (s === "openrouter") return { Authorization: `Bearer ${key}`, ...(app.url && { "HTTP-Referer": app.url }), ...(app.name && { "X-OpenRouter-Title": app.name }) };
   if (s === "openai-platform") return { Authorization: `Bearer ${key}` };
   if (s === "anthropic-claude-platform") return { "x-api-key": key, "anthropic-version": "2023-06-01", "anthropic-dangerous-direct-browser-access": "true" };
   return { "x-goog-api-key": key };
@@ -70,7 +94,7 @@ const generateContent = (model: string) => `/v1beta/models/${encodeURIComponent(
 
 /** a model list answer of any of the vendors */
 interface VendorModels {
-  data?: { id: string; created?: number; display_name?: string }[];
+  data?: ({ id: string; created?: number; display_name?: string } & OpenRouterModel)[];
   models?: { name: string; displayName?: string; supportedGenerationMethods?: string[] }[];
 }
 
@@ -86,6 +110,10 @@ function parseModels(s: KeyServiceId, use: ServiceUse, answer: VendorModels): Ai
       .map((m) => ({ id: m.id }));
   }
   if (s === "anthropic-claude-platform") return (answer.data ?? []).map((m) => ({ id: m.id, name: m.display_name }));
+  if (s === "openrouter") {
+    const list = answer.data ?? [];
+    return use === "chat" ? openrouterChatModels(list) : use === "image" ? openrouterImageModels(list) : openrouterSpeechModels(list);
+  }
   return (answer.models ?? [])
     .filter((m) => m.supportedGenerationMethods?.includes("generateContent"))
     .map((m) => ({ id: m.name.replace(/^models\//, ""), name: m.displayName, ...(use === "speech" && { voices: GEMINI_VOICES }) }))
@@ -228,6 +256,9 @@ interface Ctx {
   fetch: typeof fetch;
   /** the next key of each service, kept in memory */
   counters: Map<KeyServiceId, number>;
+  /** OpenRouter's speech models with their voices and formats, kept for a few minutes */
+  openrouterSpeech?: { at: number; list: Promise<OpenRouterModel[]> };
+  app: App;
 }
 
 type Attempt = (key: string, base: string, settings: ServiceSettings) => Promise<Response>;
@@ -289,16 +320,16 @@ async function balance(ctx: Ctx, s: KeyServiceId, run: Attempt, signal?: AbortSi
   throw new AiError("network", (failure as Error)?.message || "network error");
 }
 
-const fetchModels = (ctx: Ctx, s: KeyServiceId, key: string, base: string, signal?: AbortSignal) => ctx.fetch(base + MODEL_PATHS[s], { headers: headers(s, key), signal });
+const fetchModels = (ctx: Ctx, s: KeyServiceId, key: string, base: string, signal?: AbortSignal, path = MODEL_PATHS[s]) => ctx.fetch(base + path, { headers: headers(s, key, ctx.app), signal });
 
 /** a JSON post with the key of each attempt */
 function post(ctx: Ctx, s: KeyServiceId, path: string, body: Record<string, unknown>, signal?: AbortSignal): Attempt {
-  return (key, base) => ctx.fetch(base + path, { method: "POST", headers: { ...headers(s, key), "Content-Type": "application/json" }, body: JSON.stringify(body), signal });
+  return (key, base) => ctx.fetch(base + path, { method: "POST", headers: { ...headers(s, key, ctx.app), "Content-Type": "application/json" }, body: JSON.stringify(body), signal });
 }
 
 async function listModels(ctx: Ctx, s: KeyServiceId, use: ServiceUse, signal?: AbortSignal): Promise<AiModel[]> {
   if (s === "anthropic-claude-platform" && use !== "chat") return [];
-  const res = await ok(await balance(ctx, s, (key, base) => fetchModels(ctx, s, key, base, signal), signal));
+  const res = await ok(await balance(ctx, s, (key, base) => fetchModels(ctx, s, key, base, signal, modelsPath(s, use)), signal));
   const answer: VendorModels = await res.json();
   return withDefaults(parseModels(s, use, answer), ctx.store.load()[s]?.settings ?? {}, use);
 }
@@ -312,9 +343,38 @@ async function generateImage(ctx: Ctx, s: KeyServiceId, request: ImageRequest, s
     const res = await ok(await balance(ctx, s, post(ctx, s, "/v1/images/generations", deepMerge(openaiImageBody(req), use?.body), signal), signal, req.model));
     return openaiImage(await res.json());
   }
+  if (s === "openrouter") {
+    const res = await ok(await balance(ctx, s, post(ctx, s, "/v1/images", deepMerge(openrouterImageBody(req), use?.body), signal), signal, req.model));
+    return openrouterImage(await res.json());
+  }
   const res = await ok(await balance(ctx, s, post(ctx, s, generateContent(req.model), deepMerge(geminiImageBody(req), use?.body), signal), signal, req.model));
   const answer: GeminiAnswer = await res.json();
   return geminiInline(answer, "image");
+}
+
+/**
+ * OpenRouter's entry of a speech model from its public list, kept for five minutes. A `:free` variant reads the entry
+ * of its base model. Undefined when the model is not listed or the list cannot be read.
+ */
+async function speechModel(ctx: Ctx, model: string, signal?: AbortSignal): Promise<OpenRouterModel | undefined> {
+  const now = Date.now();
+  if (!ctx.openrouterSpeech || now - ctx.openrouterSpeech.at > SPEECH_CATALOG_MS) {
+    const list = (async () => {
+      const res = await ok(await ctx.fetch(`${origin("openrouter", ctx.store.load().openrouter?.settings ?? {})}/v1/audio/speech/models`, { signal }));
+      const answer: { data?: OpenRouterModel[] } = await res.json();
+      return answer.data ?? [];
+    })();
+    ctx.openrouterSpeech = { at: now, list };
+  }
+  const base = model.replace(/:free$/, "");
+  try {
+    const list = await ctx.openrouterSpeech.list;
+    return list.find((m) => m.id === model) ?? list.find((m) => m.id === base);
+  } catch {
+    // without the list the request goes out with the defaults, and the next one tries the list again
+    ctx.openrouterSpeech = undefined;
+    return undefined;
+  }
 }
 
 async function synthesizeSpeech(ctx: Ctx, s: KeyServiceId, request: SpeechRequest, signal?: AbortSignal): Promise<MediaContent> {
@@ -327,6 +387,11 @@ async function synthesizeSpeech(ctx: Ctx, s: KeyServiceId, request: SpeechReques
     const res = await ok(await balance(ctx, s, post(ctx, s, "/v1/audio/speech", deepMerge(openaiSpeechBody(req), use?.body), signal), signal, req.model));
     return { data: await base64(await res.blob()), mimeType: audioType(req.format) };
   }
+  if (s === "openrouter") {
+    const body = deepMerge(openrouterSpeechBody(req, openrouterSpeechOptions(await speechModel(ctx, req.model, signal))), use?.body);
+    const res = await ok(await balance(ctx, s, post(ctx, s, "/v1/audio/speech", body, signal), signal, req.model));
+    return playableAudio({ data: await base64(await res.blob()), mimeType: openrouterAudioType(body.response_format, res.headers.get("Content-Type"), req.model) });
+  }
   const res = await ok(await balance(ctx, s, post(ctx, s, generateContent(req.model), deepMerge(geminiSpeechBody(req), use?.body), signal), signal, req.model));
   const answer: GeminiAnswer = await res.json();
   return playableAudio(geminiInline(answer, "audio"));
@@ -336,9 +401,12 @@ async function synthesizeSpeech(ctx: Ctx, s: KeyServiceId, request: SpeechReques
 function chatAttempt(ctx: Ctx, s: KeyServiceId, model: string, body: Record<string, unknown>, signal?: AbortSignal): Attempt {
   return (key, base, settings) => {
     const chosen = model || settings.chat?.model || "";
-    const payload = deepMerge(chosen ? { ...body, model: chosen } : body, settings.chat?.body);
-    const init = (data: unknown): RequestInit => ({ method: "POST", headers: { ...headers(s, key), "Content-Type": "application/json", Accept: "text/event-stream" }, body: JSON.stringify(data), signal });
-    if (s === "openai-platform") return ctx.fetch(`${base}/v1/responses`, init(payload));
+    const merged = deepMerge(chosen ? { ...body, model: chosen } : body, settings.chat?.body);
+    // OpenRouter keeps no state and refuses requests that ask it to
+    const { previous_response_id: _previous, ...stateless } = merged;
+    const payload = s === "openrouter" ? { ...stateless, store: false } : merged;
+    const init = (data: unknown): RequestInit => ({ method: "POST", headers: { ...headers(s, key, ctx.app), "Content-Type": "application/json", Accept: "text/event-stream" }, body: JSON.stringify(data), signal });
+    if (s === "openai-platform" || s === "openrouter") return ctx.fetch(`${base}/v1/responses`, init(payload));
     if (s === "anthropic-claude-platform") return ctx.fetch(`${base}/v1/messages`, init(payload));
     const { model: geminiModel, ...rest } = payload;
     return ctx.fetch(`${base}/v1beta/models/${encodeURIComponent(String(geminiModel ?? ""))}:streamGenerateContent?alt=sse`, init(rest));
@@ -392,7 +460,8 @@ async function checkKeys(ctx: Ctx, s: KeyServiceId): Promise<BrowserPool> {
 export function createBrowserKeys(options: BrowserKeysOptions = {}): BrowserKeys {
   const store = poolStore(options.prefix ?? "ai:", () => options.storage ?? globalThis.localStorage);
   const services = options.services ?? KEY_SERVICES;
-  const ctx: Ctx = { store, fetch: options.fetch ?? ((input: RequestInfo | URL, init?: RequestInit) => fetch(input, init)), counters: new Map() };
+  const app: App = { url: options.appUrl ?? globalThis.location?.origin, name: options.appName };
+  const ctx: Ctx = { store, fetch: options.fetch ?? ((input: RequestInfo | URL, init?: RequestInit) => fetch(input, init)), counters: new Map(), app };
 
   function keyService(id: string): KeyServiceId {
     const s = services.find((x) => x === id);

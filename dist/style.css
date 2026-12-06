@@ -477,6 +477,11 @@ button.ai-chip {
   font-family: var(--vc-font-mono);
   font-size: 12.5px;
 }
+/* hides a secret in a text input, which password managers leave alone */
+.ai-masked {
+  -webkit-text-security: disc;
+  text-security: disc;
+}
 .ai-card-desc {
   margin: 6px 0 0;
   color: var(--vc-fg-muted);

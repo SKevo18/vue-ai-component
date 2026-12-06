@@ -410,3 +410,75 @@ describe("browser key media", () => {
     expect(calls).toEqual([]);
   });
 });
+
+describe("OpenRouter keys", () => {
+  const speechCatalog = {
+    data: [
+      { id: "otter/tts-mp3", name: "Otter TTS", output_modalities: [{ type: "speech", supported_parameters: { voice: { type: "enum", values: ["ollie", "bea"] }, response_format: { type: "enum", values: ["mp3", "pcm"] }, instructions: {} } }] },
+      { id: "heygen/badger-voice", output_modalities: [{ type: "speech", supported_parameters: { voice: { type: "enum", values: ["nadine"] }, response_format: { type: "enum", values: ["pcm"] } } }] },
+    ],
+  };
+  function openrouter(answer: (url: string) => Response) {
+    const calls: { url: string; init: RequestInit }[] = [];
+    const fetch = vi.fn<typeof globalThis.fetch>(async (input, init) => {
+      calls.push({ url: String(input), init: init ?? {} });
+      return answer(String(input));
+    });
+    return { keys: createBrowserKeys({ storage: seeded({ openrouter: [["a", "sk-or-otter-1"]] }), fetch }), calls };
+  }
+  const sent = (call: { init: RequestInit } | undefined) => JSON.parse(String(call?.init.body)) as Record<string, unknown>;
+
+  it("checks a new key by listing the account's models", async () => {
+    const fetch = vi.fn<typeof globalThis.fetch>(async () => json({ error: { code: 401, message: "User not found." } }, 401));
+    const keys = createBrowserKeys({ storage: memoryStorage(), fetch });
+    await expect(keys.addKey("openrouter", "sk-or-otter-wrong")).rejects.toMatchObject({ kind: "auth" });
+    expect(String(fetch.mock.calls[0]?.[0])).toBe("https://openrouter.ai/api/v1/models/user");
+  });
+
+  it("streams stateless chat through the Responses API with attribution and lists tool-calling text models", async () => {
+    const calls: { url: string; init: RequestInit }[] = [];
+    const fetch = vi.fn<typeof globalThis.fetch>(async (input, init) => {
+      calls.push({ url: String(input), init: init ?? {} });
+      return String(input).endsWith("/v1/models/user")
+        ? json({ data: [{ id: "otter/chat", name: "Otter", architecture: { output_modalities: ["text"] }, supported_parameters: ["tools"] }, { id: "otter/no-tools", architecture: { output_modalities: ["text"] }, supported_parameters: [] }, { id: "otter/painter", architecture: { output_modalities: ["image"] }, supported_parameters: ["tools"] }] })
+        : new Response(": OPENROUTER PROCESSING\n\ndata: {}\n\n");
+    });
+    const keys = createBrowserKeys({ storage: seeded({ openrouter: [["a", "sk-or-otter-1"]] }), fetch, appUrl: "https://burrow.example", appName: "Burrow" });
+    expect(await keys.models("openrouter")).toEqual([{ id: "otter/chat", name: "Otter" }]);
+    await keys.transport("openrouter")({ dialect: "responses", model: "otter/chat", body: { model: "otter/chat", input: [], store: true, previous_response_id: "resp_otter" } });
+    expect(calls.at(-1)?.url).toBe("https://openrouter.ai/api/v1/responses");
+    expect(sent(calls.at(-1))).toEqual({ model: "otter/chat", input: [], store: false });
+    const h = new Headers(calls.at(-1)?.init.headers);
+    expect([h.get("Authorization"), h.get("HTTP-Referer"), h.get("X-OpenRouter-Title")]).toEqual(["Bearer sk-or-otter-1", "https://burrow.example", "Burrow"]);
+  });
+
+  it("limits a key without credits for the requested model for an hour", async () => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    vi.setSystemTime(new Date("2026-12-06T10:00:00Z"));
+    const { keys } = openrouter(() => json({ error: { code: 402, message: "Insufficient credits." } }, 402));
+    expect((await keys.transport("openrouter")(chat)).status).toBe(402);
+    expect((await statuses(keys, "openrouter")).a).toEqual({ state: "", models: { "gpt-otter": { until: "2026-12-06T11:00:00.000Z", reason: "Insufficient credits.", at: "2026-12-06T10:00:00.000Z" } } });
+  });
+
+  it("asks for mp3 with instructions where the model takes them, and wraps PCM as WAV at HeyGen's rate", async () => {
+    const { keys, calls } = openrouter((url) => (url.endsWith("/speech/models") ? json(speechCatalog) : new Response(new Uint8Array([1, 2, 3, 4]), { headers: { "Content-Type": url.includes("speech") ? "audio/mpeg" : "audio/pcm" } })));
+    expect((await keys.speechModels("openrouter")).map((m) => [m.id, m.voices])).toEqual([["otter/tts-mp3", ["ollie", "bea"]], ["heygen/badger-voice", ["nadine"]]]);
+    expect(await keys.synthesizeSpeech("openrouter", { model: "otter/tts-mp3", text: "Ahoj", instructions: "calm" })).toEqual({ data: "AQIDBA==", mimeType: "audio/mpeg" });
+    const mp3 = calls.find((c) => c.url.endsWith("/v1/audio/speech"));
+    expect(sent(mp3)).toEqual({ model: "otter/tts-mp3", input: "Ahoj", voice: "ollie", response_format: "mp3", instructions: "calm" });
+    const audio = await keys.synthesizeSpeech("openrouter", { model: "heygen/badger-voice", text: "Ahoj", instructions: "calm" });
+    expect(sent(calls.filter((c) => c.url.endsWith("/v1/audio/speech")).at(-1))).toEqual({ model: "heygen/badger-voice", input: "Ahoj", voice: "nadine", response_format: "pcm" });
+    expect(audio.mimeType).toBe("audio/wav");
+    const wav = Uint8Array.from(atob(audio.data), (c) => c.charCodeAt(0));
+    expect(new DataView(wav.buffer).getUint32(24, true)).toBe(44100);
+    expect(calls.filter((c) => c.url.endsWith("/speech/models"))).toHaveLength(2);
+  });
+
+  it("makes images through the Images API in the nearest aspect ratio", async () => {
+    const { keys, calls } = openrouter((url) => (url.endsWith("/v1/images/models") ? json({ data: [{ id: "otter/painter", name: "Painter", architecture: { input_modalities: ["text"] } }, { id: "otter/upscaler", architecture: { input_modalities: ["image"] } }] }) : json({ data: [{ b64_json: "cG5n", media_type: "image/webp" }] })));
+    expect(await keys.imageModels("openrouter")).toEqual([{ id: "otter/painter", name: "Painter" }]);
+    expect(await keys.generateImage("openrouter", { model: "otter/painter", prompt: "an otter", size: "1536x1024", background: "transparent" })).toEqual({ data: "cG5n", mimeType: "image/webp" });
+    expect(calls.at(-1)?.url).toBe("https://openrouter.ai/api/v1/images");
+    expect(sent(calls.at(-1))).toEqual({ model: "otter/painter", prompt: "an otter", n: 1, aspect_ratio: "3:2", background: "transparent" });
+  });
+});

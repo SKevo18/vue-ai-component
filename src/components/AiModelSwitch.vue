@@ -2,6 +2,7 @@
 import { Check, ChevronDown, Search, Settings } from "@lucide/vue";
 import { computed, nextTick, ref, watch } from "vue";
 import type { Ai } from "../ai";
+import { NO_AUTOFILL } from "../ui/autofill";
 import { useAiInstance } from "../ui/composables";
 import { vTooltip } from "../ui/tooltip";
 import AiPopover from "./AiPopover.vue";
@@ -83,7 +84,7 @@ function settings() {
     </div>
     <label class="ai-model-search">
       <Search />
-      <input ref="search" v-model="query" :placeholder="t('model.search')" :aria-label="t('model.search')" @keydown.enter.prevent="(models[0] && pick(models[0].id)) || (custom && pick(custom))" />
+      <input ref="search" v-model="query" type="text" spellcheck="false" :placeholder="t('model.search')" :aria-label="t('model.search')" v-bind="NO_AUTOFILL" @keydown.enter.prevent="(models[0] && pick(models[0].id)) || (custom && pick(custom))" />
     </label>
     <div class="ai-model-list" role="listbox">
       <div v-if="list?.loading && !list.items.length" class="ai-picker-empty"><span class="ai-spinner" /></div>

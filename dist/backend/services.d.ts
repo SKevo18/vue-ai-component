@@ -1,5 +1,5 @@
 import type { Dialect } from "../core/types";
-export type KeyServiceId = "openai-platform" | "anthropic-claude-platform" | "google-studio";
+export type KeyServiceId = "openai-platform" | "anthropic-claude-platform" | "google-studio" | "openrouter";
 export type LoginServiceId = "openai-oauth" | "openai-codex" | "anthropic-claude-code" | "google-antigravity";
 export type ServiceId = KeyServiceId | LoginServiceId;
 export interface ServiceInfo {
@@ -107,7 +107,7 @@ export declare function vendorError(body: string): {
 /**
  * applies the key health table to a vendor answer for a request of `model`. A 429 limits the model when the request
  * named one, and the whole key without a model or for OpenAI `insufficient_quota`. The limit ends at Retry-After, else
- * at Google's RetryInfo delay, else after ten minutes.
+ * at Google's RetryInfo delay, else after ten minutes. A 402 (no credits for the model) limits the same way for an hour.
  */
 export declare function judge(status: number, headers: Headers, body: string, now: number, model?: string): Verdict;
 /** the key's status after a verdict on a request for `model`. Ended model limits are dropped. */

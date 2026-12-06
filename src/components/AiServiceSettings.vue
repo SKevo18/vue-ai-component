@@ -4,6 +4,7 @@ import { computed, reactive, ref, watch } from "vue";
 import { SERVICE_USES, settingsErrors, type ServiceSettings, type ServiceUse, type UseSettings } from "../backend/services";
 import type { AiModel } from "../backend/types";
 import type { Translate } from "../i18n";
+import { NO_AUTOFILL } from "../ui/autofill";
 import { safeLink } from "../ui/links";
 import { vTooltip } from "../ui/tooltip";
 
@@ -115,7 +116,7 @@ async function suggest(use: ServiceUse) {
   <div class="ai-service-settings">
     <div class="ai-field">
       <label class="ai-field-label" :for="`${id}-base`">{{ t("serviceSettings.baseUrl") }}</label>
-      <input :id="`${id}-base`" class="ai-input" type="url" inputmode="url" spellcheck="false" maxlength="300" :value="settings.base_url ?? ''" :placeholder="t('serviceSettings.baseUrlPlaceholder')" :aria-invalid="!!message('base_url')" @change="setBase(($event.target as HTMLInputElement).value)" />
+      <input :id="`${id}-base`" class="ai-input" type="url" inputmode="url" spellcheck="false" maxlength="300" :value="settings.base_url ?? ''" :placeholder="t('serviceSettings.baseUrlPlaceholder')" :aria-invalid="!!message('base_url')" v-bind="NO_AUTOFILL" @change="setBase(($event.target as HTMLInputElement).value)" />
       <p v-if="message('base_url')" class="ai-card-error">{{ message("base_url") }}</p>
     </div>
     <div v-for="use in uses" :key="use" class="ai-use">
@@ -123,18 +124,18 @@ async function suggest(use: ServiceUse) {
       <div class="ai-use-fields">
         <label class="ai-use-field">
           <span>{{ t("serviceSettings.model") }}</span>
-          <input class="ai-input" spellcheck="false" :list="loadModels ? `${id}-${use}-models` : undefined" :value="settings[use]?.model ?? ''" :placeholder="t('serviceSettings.modelPlaceholder')" @focus="suggest(use)" @input="setUse(use, 'model', ($event.target as HTMLInputElement).value.trim())" />
+          <input class="ai-input" type="text" spellcheck="false" :list="loadModels ? `${id}-${use}-models` : undefined" :value="settings[use]?.model ?? ''" :placeholder="t('serviceSettings.modelPlaceholder')" v-bind="NO_AUTOFILL" @focus="suggest(use)" @input="setUse(use, 'model', ($event.target as HTMLInputElement).value.trim())" />
           <datalist v-if="loadModels" :id="`${id}-${use}-models`">
             <option v-for="m in suggestions[use] ?? []" :key="m.id" :value="m.id">{{ m.name || m.id }}</option>
           </datalist>
         </label>
         <label v-if="use === 'speech'" class="ai-use-field">
           <span>{{ t("serviceSettings.voice") }}</span>
-          <input class="ai-input" spellcheck="false" :value="settings.speech?.voice ?? ''" :placeholder="t('serviceSettings.modelPlaceholder')" @input="setUse('speech', 'voice', ($event.target as HTMLInputElement).value.trim())" />
+          <input class="ai-input" type="text" spellcheck="false" :value="settings.speech?.voice ?? ''" :placeholder="t('serviceSettings.modelPlaceholder')" v-bind="NO_AUTOFILL" @input="setUse('speech', 'voice', ($event.target as HTMLInputElement).value.trim())" />
         </label>
         <label v-if="allowlist" v-tooltip="t('serviceSettings.modelsHint')" class="ai-use-field ai-use-wide">
           <span>{{ t("serviceSettings.models") }}</span>
-          <input class="ai-input" spellcheck="false" :value="(settings[use]?.models ?? []).join(', ')" :placeholder="t('serviceSettings.modelsPlaceholder')" @change="setUse(use, 'models', modelList(($event.target as HTMLInputElement).value))" />
+          <input class="ai-input" type="text" spellcheck="false" :value="(settings[use]?.models ?? []).join(', ')" :placeholder="t('serviceSettings.modelsPlaceholder')" v-bind="NO_AUTOFILL" @change="setUse(use, 'models', modelList(($event.target as HTMLInputElement).value))" />
         </label>
       </div>
       <template v-for="field in ['', '.model', '.voice', '.models', '.body']" :key="field">
@@ -148,7 +149,7 @@ async function suggest(use: ServiceUse) {
         <span v-tooltip="t('serviceSettings.jsonHint')">{{ t("serviceSettings.json") }}</span>
         <a v-if="docs" v-tooltip="t('connections.docs')" :aria-label="t('connections.docs')" :href="docs" target="_blank" rel="noopener noreferrer" class="ai-icon-btn ai-sm" @click.stop><BookOpen /></a>
       </summary>
-      <textarea class="ai-input ai-mono ai-json-text" spellcheck="false" rows="10" :value="text" :aria-label="t('serviceSettings.json')" :aria-invalid="!!jsonError" @input="onJson(($event.target as HTMLTextAreaElement).value)" />
+      <textarea class="ai-input ai-mono ai-json-text" spellcheck="false" rows="10" :value="text" :aria-label="t('serviceSettings.json')" :aria-invalid="!!jsonError" v-bind="NO_AUTOFILL" @input="onJson(($event.target as HTMLTextAreaElement).value)" />
       <p v-if="jsonError" class="ai-card-error" role="alert">{{ jsonError }}</p>
       <p v-else-if="message('')" class="ai-card-error" role="alert">{{ message("") }}</p>
     </details>
