@@ -514,13 +514,6 @@ func (f *Issuer) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		writeJSON(w, 200, map[string]any{"models": []map[string]string{{"slug": "gpt-foo", "display_name": "GPT Foo", "visibility": "list"}, {"slug": "gpt-hidden", "display_name": "Hidden", "visibility": "hidden"}}})
-	case "/v1/images/generations":
-		f.LastAuth = r.Header.Get("Authorization")
-		if f.LastAuth != "Bearer "+f.Access {
-			writeJSON(w, http.StatusUnauthorized, map[string]string{"detail": "bad token"})
-			return
-		}
-		images(w, nil)
 	case "/v1/responses":
 		f.LastAuth = r.Header.Get("Authorization")
 		f.LastResp, _ = io.ReadAll(r.Body)

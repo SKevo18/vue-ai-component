@@ -31,7 +31,8 @@
 //
 // Every route that takes a {service} serves a login service with the user's sign-in and a key service with the site
 // pool. A service without images or speech answers the media routes with 404 not_supported. Images come from the
-// Codex and Sign in with ChatGPT plans and from the OpenAI, Gemini or OpenRouter keys. Every key service but Claude
+// Codex plan and from the OpenAI, Gemini or OpenRouter keys. Sign in with ChatGPT has none, because OpenAI refuses the
+// Images API to those tokens. Every key service but Claude
 // Platform also speaks. PCM speech (Gemini, and OpenRouter models without mp3 or wav) is answered as WAV. OpenRouter chat
 // takes the Responses dialect and lists only models that call tools. A speech model lists only the voices its
 // provider's API publishes, which OpenRouter does and OpenAI and Gemini do not, with the site settings' voice in

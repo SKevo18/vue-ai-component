@@ -81,24 +81,6 @@ func TestCodexImages(t *testing.T) {
 	e.expect(e.call("alice", http.MethodPost, "/openai-codex/images", `{"model":"gpt-image-2","prompt":"fox"}`), http.StatusForbidden, "oauth_disabled", "gated provider")
 }
 
-func TestChatGPTImages(t *testing.T) {
-	issuer := aiservertest.NewIssuer(t)
-	e := newEnv(t, false, []string{aiserver.OpenAIOAuth}, issuer.BaseURLs())
-	if err := e.store.Save(nil, "alice", aiserver.OpenAIOAuth, &aiserver.Credential{Access: "at-1", Refresh: "rt-1", ExpiresAt: time.Now().Add(time.Hour)}); err != nil {
-		t.Fatal(err)
-	}
-	e.expect(e.call("alice", http.MethodGet, "/openai-oauth/image-models", ""), http.StatusOK, `"id":"gpt-image-2"`, "chatgpt image models")
-	if got := e.media("alice", "/openai-oauth/images", `{"model":"gpt-image-2","prompt":"fox"}`); got.Data[0].B64 != aiservertest.Image {
-		t.Fatalf("chatgpt image = %+v", got)
-	}
-	issuer.Lock()
-	auth := issuer.LastAuth
-	issuer.Unlock()
-	if auth != "Bearer at-1" {
-		t.Fatalf("chatgpt image bearer = %q", auth)
-	}
-}
-
 func TestKeyMedia(t *testing.T) {
 	f := aiservertest.NewKeys(t)
 	e := newSiteEnv(t, goodSite, nil, f.BaseURLs())

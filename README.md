@@ -224,7 +224,7 @@ OpenRouter keys chat through its Responses API (`/api/v1/responses`, always with
 
 A 402 (no credits) limits the key for the requested model for an hour, for every service, and for the whole key when the request named no model.
 
-The Codex sign-in makes images with `gpt-image-2` through the ChatGPT backend's Codex images endpoint, and Sign in with ChatGPT through the Images API with its plan token. A service without the feature answers 404 `not_supported`, which the browser reads as no models. Vendor refusals keep their status and code, so a blocked prompt or a rate limit reads as such.
+The Codex sign-in makes images with `gpt-image-2` through the ChatGPT backend's Codex images endpoint. Sign in with ChatGPT makes none, because OpenAI answers its plan token on the Images API with "This ChatPass credential is not authorized for the requested operation". A service without the feature answers 404 `not_supported`, which the browser reads as no models. Vendor refusals keep their status and code, so a blocked prompt or a rate limit reads as such.
 
 While an image model is chosen, the model gets the `generate_image` tool (`prompt`, `size`: `square` | `landscape` | `portrait`, `background`: `opaque` | `transparent`). It runs without asking, saves the image as a chat attachment (`attachment://...`, also in `ctx.files()` for `run_code` and the app's tools), returns the URI with the image, and the chat shows it in the tool call. A click opens it full size with a download button. An app or MCP tool of the same name replaces it.
 

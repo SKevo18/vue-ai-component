@@ -275,21 +275,6 @@ func (chatgptVendor) chat(ctx context.Context, h *Handler, c *Credential, payloa
 	return req, nil
 }
 
-func (chatgptVendor) imageModels(context.Context, *Handler, *Credential) ([]modelInfo, error) {
-	return []modelInfo{{ID: codexImageModel, Name: codexImageModel}}, nil
-}
-
-// generateImage calls the Images API with the plan token, the same API and bearer as chat, since the token is issued
-// for api.openai.com.
-func (chatgptVendor) generateImage(ctx context.Context, h *Handler, c *Credential, in imageRequest) (media, error) {
-	req, err := newJSONRequest(ctx, http.MethodPost, h.base("chatgpt.api", chatgptDefaultAPI)+"/v1/images/generations", openaiImageBody(in))
-	if err != nil {
-		return media{}, err
-	}
-	req.Header.Set("Authorization", "Bearer "+c.Access)
-	return openaiImage(h, req)
-}
-
 // rewriteError gives the plan usage error family a readable message in the vendor's {"error": {"code", "message"}}
 // shape and turns {"detail": "..."} admission failures into that shape. Other bodies pass through unchanged.
 func (chatgptVendor) rewriteError(body []byte) []byte {
