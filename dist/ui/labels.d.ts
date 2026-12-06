@@ -13,3 +13,5 @@ export declare function usageParts(usage: Usage, t: Translate, locale: string): 
 /** one line for plain-text places such as tooltips, "1.2K in and 48 out" */
 export declare function usageText(usage: Usage, t: Translate, locale: string): string;
 export declare function toolList(names: string[], t: Translate, locale: string, titles?: Record<string, string>): string;
+/** an instant relative to now, for example "5 minutes ago" or "in 2 hours" */
+export declare function relativeTime(iso: string, locale: string, now?: number): string;

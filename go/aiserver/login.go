@@ -19,7 +19,7 @@ var errPending = errors.New("authorization pending")
 type pendingLogin struct {
 	id       string
 	user     string
-	provider string
+	service  string
 	expires  time.Time
 	verifier string
 	state    string
@@ -36,7 +36,7 @@ type pendingLogin struct {
 	busy bool
 }
 
-// startView is the oauth/{provider}/start response.
+// startView is the oauth/{service}/start response.
 type startView struct {
 	Flow            string `json:"flow"` // device or code
 	LoginID         string `json:"login_id"`
@@ -72,12 +72,12 @@ func (s *logins) remember(l *pendingLogin) {
 }
 
 // claim marks the user's live pending login busy and returns it: nil when it is unknown, expired, another user's or
-// another provider's, or being completed by another request.
-func (s *logins) claim(id, user, provider string) *pendingLogin {
+// another service's, or being completed by another request.
+func (s *logins) claim(id, user, service string) *pendingLogin {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	l := s.pending[id]
-	if l == nil || l.user != user || l.provider != provider || l.busy {
+	if l == nil || l.user != user || l.service != service || l.busy {
 		return nil
 	}
 	if time.Now().After(l.expires) {
@@ -97,10 +97,10 @@ func (s *logins) release(l *pendingLogin, done bool) {
 	}
 }
 
-func (s *logins) refreshLock(user, provider string) *sync.Mutex {
+func (s *logins) refreshLock(user, service string) *sync.Mutex {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	k := provider + "\x00" + user
+	k := service + "\x00" + user
 	l, ok := s.refreshes[k]
 	if !ok {
 		l = &sync.Mutex{}
@@ -109,32 +109,19 @@ func (s *logins) refreshLock(user, provider string) *sync.Mutex {
 	return l
 }
 
-// oauthProvider resolves the path's provider among the enabled sign-in providers.
-func (h *Handler) oauthProvider(r *http.Request, user string, usable bool) (string, oauthVendor, error) {
-	p, err := h.provider(r, user, usable)
-	if err != nil {
-		return "", nil, err
-	}
-	v, ok := oauthVendors[p]
-	if !ok {
-		return "", nil, errNotFound("This provider has no sign-in.")
-	}
-	return p, v, nil
-}
-
 func (h *Handler) oauthStart(w http.ResponseWriter, r *http.Request) error {
 	user, err := h.cfg.User(r)
 	if err != nil {
 		return err
 	}
-	p, v, err := h.oauthProvider(r, user, true)
+	p, v, err := h.login(r, user, true)
 	if err != nil {
 		return err
 	}
-	l := &pendingLogin{id: randomToken(), user: user, provider: p, expires: time.Now().Add(loginTTL)}
+	l := &pendingLogin{id: randomToken(), user: user, service: p, expires: time.Now().Add(loginTTL)}
 	view, err := v.start(r, h, l)
 	if ge, ok := errors.AsType[*grantError](err); ok {
-		h.log.Warn("ai sign-in start rejected", "provider", p, "status", ge.status, "code", ge.code, "message", ge.message)
+		h.log.Warn("ai sign-in start rejected", "service", p, "status", ge.status, "code", ge.code, "message", ge.message)
 		return errUpstream("The sign-in could not start (" + ge.code + ").")
 	}
 	if err != nil {
@@ -151,7 +138,7 @@ func (h *Handler) oauthComplete(w http.ResponseWriter, r *http.Request) error {
 	if err != nil {
 		return err
 	}
-	p, v, err := h.oauthProvider(r, user, true)
+	p, v, err := h.login(r, user, true)
 	if err != nil {
 		return err
 	}
@@ -185,7 +172,7 @@ func (h *Handler) oauthComplete(w http.ResponseWriter, r *http.Request) error {
 	}
 	if ge, ok := errors.AsType[*grantError](err); ok {
 		h.logins.release(l, true)
-		h.log.Warn("ai sign-in rejected", "provider", p, "status", ge.status, "code", ge.code, "message", ge.message)
+		h.log.Warn("ai sign-in rejected", "service", p, "status", ge.status, "code", ge.code, "message", ge.message)
 		return &Error{Status: http.StatusBadRequest, Code: "oauth_exchange", Message: "The sign-in was rejected (" + ge.code + "). Start again."}
 	}
 	if err != nil {
@@ -211,7 +198,7 @@ func (h *Handler) oauthDisconnect(w http.ResponseWriter, r *http.Request) error 
 	if err != nil {
 		return err
 	}
-	p, v, err := h.oauthProvider(r, user, false)
+	p, v, err := h.login(r, user, false)
 	if err != nil {
 		return err
 	}

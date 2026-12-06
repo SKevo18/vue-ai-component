@@ -23,7 +23,7 @@ var (
 	pcmRate   = regexp.MustCompile(`rate=(\d+)`)
 )
 
-var errNotSupported = &Error{Status: http.StatusNotFound, Code: "not_supported", Message: "This provider does not offer that."}
+var errNotSupported = &Error{Status: http.StatusNotFound, Code: "not_supported", Message: "This service does not offer that."}
 
 // imager is a vendor that generates images.
 type imager interface {
@@ -35,15 +35,23 @@ type imager interface {
 type speaker interface {
 	speechModels(ctx context.Context, h *Handler, c *Credential) ([]modelInfo, error)
 	synthesizeSpeech(ctx context.Context, h *Handler, c *Credential, in speechRequest) (media, error)
+	// voices are the voices of a speech model, the default first.
+	voices(model string) []string
 }
 
-// imageRequest is the body of POST {provider}/images. Its JSON is also the OpenAI Images API body without n.
+// imageRequest is the body of POST {service}/images. Its JSON is also the OpenAI Images API body without n.
 type imageRequest struct {
 	Model      string `json:"model"`
 	Prompt     string `json:"prompt"`
 	Size       string `json:"size,omitempty"`
 	Quality    string `json:"quality,omitempty"`
 	Background string `json:"background,omitempty"`
+}
+
+// defaults takes the settings' model when the request names none and returns the model.
+func (in *imageRequest) defaults(us useSettings) string {
+	in.Model = cmp.Or(in.Model, us.Model)
+	return in.Model
 }
 
 func (in *imageRequest) validate() error {
@@ -63,13 +71,20 @@ func (in *imageRequest) validate() error {
 	return nil
 }
 
-// speechRequest is the body of POST {provider}/speech.
+// speechRequest is the body of POST {service}/speech.
 type speechRequest struct {
 	Model        string `json:"model"`
 	Text         string `json:"text"`
 	Voice        string `json:"voice,omitempty"`
 	Instructions string `json:"instructions,omitempty"`
 	Format       string `json:"format,omitempty"`
+}
+
+// defaults takes the settings' model and voice when the request names none and returns the model.
+func (in *speechRequest) defaults(us useSettings) string {
+	in.Model = cmp.Or(in.Model, us.Model)
+	in.Voice = cmp.Or(in.Voice, us.Voice)
+	return in.Model
 }
 
 func (in *speechRequest) validate() error {
@@ -93,72 +108,73 @@ type media struct {
 	MimeType string `json:"mime_type"`
 }
 
-// mediaVendor resolves the path's provider when its vendor implements T, and the user's credential for it.
-func mediaVendor[T any](h *Handler, r *http.Request) (T, *Credential, error) {
-	var none T
-	user, err := h.cfg.User(r)
-	if err != nil {
-		return none, nil, err
-	}
-	p, err := h.provider(r, user, true)
-	if err != nil {
-		return none, nil, err
-	}
-	v, ok := vendorOf(p).(T)
-	if !ok {
-		return none, nil, errNotSupported
-	}
-	c, err := h.credential(r, user, p)
-	if err != nil {
-		return none, nil, err
-	}
-	return v, c, nil
-}
-
-// listMedia answers the model list of a vendor that implements T.
-func listMedia[T any](h *Handler, w http.ResponseWriter, r *http.Request, list func(T, context.Context, *Handler, *Credential) ([]modelInfo, error)) error {
-	v, c, err := mediaVendor[T](h, r)
-	if err != nil {
-		return err
-	}
-	models, err := list(v, r.Context(), h, c)
-	return writeModels(w, models, err)
-}
-
-// makeMedia reads and checks the request body Q, then makes the media with a vendor that implements T.
+// makeMedia reads and checks the request body Q, then makes the media with a vendor that implements T, through the
+// user's sign-in or the site pool. A site request takes the settings' defaults of the use and must pick an allowed
+// model.
 func makeMedia[T, Q any, P interface {
 	*Q
 	validate() error
-}](h *Handler, w http.ResponseWriter, r *http.Request, produce func(T, context.Context, *Handler, *Credential, Q) (media, error)) error {
-	v, c, err := mediaVendor[T](h, r)
+	defaults(us useSettings) string
+}](h *Handler, w http.ResponseWriter, r *http.Request, use string, produce func(T, context.Context, *Handler, *Credential, Q) (media, error)) error {
+	t, err := h.target(r)
 	if err != nil {
 		return err
+	}
+	v, ok := t.vendor.(T)
+	if !ok {
+		return errNotSupported
+	}
+	var c *Credential
+	if t.site == nil {
+		if c, err = h.credential(r, t.user, t.service); err != nil {
+			return err
+		}
 	}
 	var in Q
 	if err := bind(r, &in); err != nil {
 		return err
 	}
+	var us useSettings
+	if t.site != nil {
+		us = t.site.settings(t.service).use(use)
+	}
+	model := P(&in).defaults(us)
 	if err := P(&in).validate(); err != nil {
 		return err
 	}
-	out, err := produce(v, r.Context(), h, c, in)
+	if t.site == nil {
+		out, err := produce(v, r.Context(), h, c, in)
+		return writeMedia(w, out, err)
+	}
+	if !us.allows(model) {
+		return errModelNotAllowed
+	}
+	if err := h.siteUse(r, t, use); err != nil {
+		return err
+	}
+	var out media
+	err = h.siteRun(r.Context(), t, use, func(c *Credential) error {
+		var err error
+		out, err = produce(v, r.Context(), h, c, in)
+		return err
+	})
 	return writeMedia(w, out, err)
 }
 
 func (h *Handler) imageModels(w http.ResponseWriter, r *http.Request) error {
-	return listMedia(h, w, r, imager.imageModels)
+	return h.listModels(w, r, useImage)
 }
 
 func (h *Handler) speechModels(w http.ResponseWriter, r *http.Request) error {
-	return listMedia(h, w, r, speaker.speechModels)
+	return h.listModels(w, r, useSpeech)
 }
 
 func (h *Handler) images(w http.ResponseWriter, r *http.Request) error {
-	return makeMedia[imager, imageRequest](h, w, r, imager.generateImage)
+	return makeMedia[imager, imageRequest](h, w, r, useImage, imager.generateImage)
 }
 
 func (h *Handler) speech(w http.ResponseWriter, r *http.Request) error {
-	return makeMedia[speaker, speechRequest](h, w, r, speaker.synthesizeSpeech)
+	return makeMedia[speaker, speechRequest](h, w, r, useSpeech, speaker.synthesizeSpeech)
 }
 
 // writeMedia answers {"data": [{"b64_json", "mime_type"}]}. A vendor's 4xx keeps its status and code, so that a
@@ -177,12 +193,12 @@ func writeMedia(w http.ResponseWriter, out media, err error) error {
 	return writeJSON(w, http.StatusOK, map[string][]media{"data": {out}})
 }
 
-// openaiImageRequest builds an Images API request of one image, the shape of OpenAI and of the Codex backend.
-func openaiImageRequest(ctx context.Context, endpoint string, in imageRequest) (*http.Request, error) {
-	return newJSONRequest(ctx, http.MethodPost, endpoint, struct {
+// openaiImageBody is the Images API body of one image, the shape of OpenAI and of the Codex backend.
+func openaiImageBody(in imageRequest) any {
+	return struct {
 		imageRequest
 		N int `json:"n"`
-	}{in, 1})
+	}{in, 1}
 }
 
 // openaiImage sends an Images API request and reads {"data": [{"b64_json"}], "output_format"}.

@@ -5,7 +5,6 @@ import (
 	"context"
 	"encoding/base64"
 	"encoding/json"
-	"errors"
 	"net/http"
 	"net/url"
 	"regexp"
@@ -27,76 +26,6 @@ var (
 	modelID       = regexp.MustCompile(`^[A-Za-z0-9._-]+$`)
 )
 
-// keyProvider resolves the path's provider among the enabled key providers.
-func (h *Handler) keyProvider(r *http.Request, user string, usable bool) (string, vendor, error) {
-	p, err := h.provider(r, user, usable)
-	if err != nil {
-		return "", nil, err
-	}
-	v, ok := keyVendors[p]
-	if !ok {
-		return "", nil, errNotFound("This provider takes no API key.")
-	}
-	return p, v, nil
-}
-
-// putKey verifies the key by listing the vendor's models, then stores it.
-func (h *Handler) putKey(w http.ResponseWriter, r *http.Request) error {
-	user, err := h.cfg.User(r)
-	if err != nil {
-		return err
-	}
-	p, v, err := h.keyProvider(r, user, true)
-	if err != nil {
-		return err
-	}
-	var in struct {
-		APIKey string `json:"api_key"`
-	}
-	if err := bind(r, &in); err != nil {
-		return err
-	}
-	key := strings.TrimSpace(in.APIKey)
-	if key == "" || len(key) > 512 || strings.ContainsAny(key, " \t\r\n") {
-		return errInvalid("api_key", "Paste the API key.")
-	}
-	c := &Credential{APIKey: key}
-	_, err = v.models(r.Context(), h, c)
-	if ge, ok := errors.AsType[*grantError](err); ok {
-		if ge.status == http.StatusBadRequest || ge.status == http.StatusUnauthorized || ge.status == http.StatusForbidden {
-			return &Error{Status: http.StatusUnprocessableEntity, Code: "invalid_key", Message: "The provider rejected the key (" + ge.message + ")."}
-		}
-		return errUpstream("The key could not be verified (" + ge.code + ").")
-	}
-	if err != nil {
-		return err
-	}
-	if err := h.cfg.Store.Save(r, user, p, c); err != nil {
-		return err
-	}
-	st, err := h.statusOf(r, user)
-	if err != nil {
-		return err
-	}
-	return writeJSON(w, http.StatusOK, st)
-}
-
-func (h *Handler) deleteKey(w http.ResponseWriter, r *http.Request) error {
-	user, err := h.cfg.User(r)
-	if err != nil {
-		return err
-	}
-	p, _, err := h.keyProvider(r, user, false)
-	if err != nil {
-		return err
-	}
-	if err := h.cfg.Store.Delete(r, user, p); err != nil {
-		return err
-	}
-	w.WriteHeader(http.StatusNoContent)
-	return nil
-}
-
 type openaiVendor struct{}
 
 type openaiModel struct {
@@ -106,11 +35,11 @@ type openaiModel struct {
 
 // openaiCatalog lists the key's models, newest first.
 func openaiCatalog(ctx context.Context, h *Handler, c *Credential) ([]openaiModel, error) {
-	req, err := newJSONRequest(ctx, http.MethodGet, h.base("openai", openaiDefaultAPI)+"/v1/models", nil)
+	req, err := newJSONRequest(ctx, http.MethodGet, h.keyBase(c, "openai", openaiDefaultAPI)+"/v1/models", nil)
 	if err != nil {
 		return nil, err
 	}
-	req.Header.Set("Authorization", "Bearer "+c.APIKey)
+	req.Header.Set("Authorization", "Bearer "+c.key)
 	var out struct {
 		Data []openaiModel `json:"data"`
 	}
@@ -171,12 +100,23 @@ func (openaiVendor) speechModels(ctx context.Context, h *Handler, c *Credential)
 	return list, nil
 }
 
+// keyRequest is a POST of a key vendor with the site attempt's body setting deep-merged into body.
+func keyRequest(ctx context.Context, c *Credential, endpoint string, body any) (*http.Request, error) {
+	merged, err := withBody(body, c.body)
+	if err != nil {
+		return nil, err
+	}
+	return newJSONRequest(ctx, http.MethodPost, endpoint, merged)
+}
+
+func (openaiVendor) voices(model string) []string { return openaiSpeechVoices(model) }
+
 func (openaiVendor) generateImage(ctx context.Context, h *Handler, c *Credential, in imageRequest) (media, error) {
-	req, err := openaiImageRequest(ctx, h.base("openai", openaiDefaultAPI)+"/v1/images/generations", in)
+	req, err := keyRequest(ctx, c, h.keyBase(c, "openai", openaiDefaultAPI)+"/v1/images/generations", openaiImageBody(in))
 	if err != nil {
 		return media{}, err
 	}
-	req.Header.Set("Authorization", "Bearer "+c.APIKey)
+	req.Header.Set("Authorization", "Bearer "+c.key)
 	return openaiImage(h, req)
 }
 
@@ -187,11 +127,11 @@ func (openaiVendor) synthesizeSpeech(ctx context.Context, h *Handler, c *Credent
 	if in.Instructions != "" && !strings.HasPrefix(in.Model, "tts-1") {
 		body["instructions"] = in.Instructions
 	}
-	req, err := newJSONRequest(ctx, http.MethodPost, h.base("openai", openaiDefaultAPI)+"/v1/audio/speech", body)
+	req, err := keyRequest(ctx, c, h.keyBase(c, "openai", openaiDefaultAPI)+"/v1/audio/speech", body)
 	if err != nil {
 		return media{}, err
 	}
-	req.Header.Set("Authorization", "Bearer "+c.APIKey)
+	req.Header.Set("Authorization", "Bearer "+c.key)
 	req.Header.Set("Accept", "audio/*")
 	audio, err := h.vendorBytes(req, maxMediaBody)
 	if err != nil {
@@ -205,22 +145,22 @@ func (openaiVendor) synthesizeSpeech(ctx context.Context, h *Handler, c *Credent
 }
 
 func (openaiVendor) chat(ctx context.Context, h *Handler, c *Credential, payload map[string]json.RawMessage) (*http.Request, error) {
-	req, err := newChatRequest(ctx, h.base("openai", openaiDefaultAPI)+"/v1/responses", payload)
+	req, err := newChatRequest(ctx, h.keyBase(c, "openai", openaiDefaultAPI)+"/v1/responses", payload)
 	if err != nil {
 		return nil, err
 	}
-	req.Header.Set("Authorization", "Bearer "+c.APIKey)
+	req.Header.Set("Authorization", "Bearer "+c.key)
 	return req, nil
 }
 
 type anthropicVendor struct{}
 
 func (anthropicVendor) models(ctx context.Context, h *Handler, c *Credential) ([]modelInfo, error) {
-	req, err := newJSONRequest(ctx, http.MethodGet, h.base("anthropic", anthropicDefaultAPI)+"/v1/models?limit=1000", nil)
+	req, err := newJSONRequest(ctx, http.MethodGet, h.keyBase(c, "anthropic", anthropicDefaultAPI)+"/v1/models?limit=1000", nil)
 	if err != nil {
 		return nil, err
 	}
-	req.Header.Set("x-api-key", c.APIKey)
+	req.Header.Set("x-api-key", c.key)
 	req.Header.Set("anthropic-version", anthropicVersion)
 	return anthropicModels(h, req)
 }
@@ -244,11 +184,11 @@ func anthropicModels(h *Handler, req *http.Request) ([]modelInfo, error) {
 }
 
 func (anthropicVendor) chat(ctx context.Context, h *Handler, c *Credential, payload map[string]json.RawMessage) (*http.Request, error) {
-	req, err := newChatRequest(ctx, h.base("anthropic", anthropicDefaultAPI)+"/v1/messages", payload)
+	req, err := newChatRequest(ctx, h.keyBase(c, "anthropic", anthropicDefaultAPI)+"/v1/messages", payload)
 	if err != nil {
 		return nil, err
 	}
-	req.Header.Set("x-api-key", c.APIKey)
+	req.Header.Set("x-api-key", c.key)
 	req.Header.Set("anthropic-version", anthropicVersion)
 	return req, nil
 }
@@ -257,11 +197,11 @@ type geminiVendor struct{}
 
 // geminiCatalog lists the key's generateContent models of one kind (chat, image or speech), newest id first.
 func geminiCatalog(ctx context.Context, h *Handler, c *Credential, kind string) ([]modelInfo, error) {
-	req, err := newJSONRequest(ctx, http.MethodGet, h.base("gemini", geminiDefaultAPI)+"/v1beta/models?pageSize=1000", nil)
+	req, err := newJSONRequest(ctx, http.MethodGet, h.keyBase(c, "gemini", geminiDefaultAPI)+"/v1beta/models?pageSize=1000", nil)
 	if err != nil {
 		return nil, err
 	}
-	req.Header.Set("x-goog-api-key", c.APIKey)
+	req.Header.Set("x-goog-api-key", c.key)
 	var out struct {
 		Models []struct {
 			Name        string   `json:"name"`
@@ -300,13 +240,15 @@ func (geminiVendor) speechModels(ctx context.Context, h *Handler, c *Credential)
 	return list, err
 }
 
+func (geminiVendor) voices(string) []string { return geminiVoices }
+
 // geminiGenerate is a generateContent request of the model.
 func geminiGenerate(ctx context.Context, h *Handler, c *Credential, model string, body any) (*http.Request, error) {
-	req, err := newJSONRequest(ctx, http.MethodPost, h.base("gemini", geminiDefaultAPI)+"/v1beta/models/"+url.PathEscape(model)+":generateContent", body)
+	req, err := keyRequest(ctx, c, h.keyBase(c, "gemini", geminiDefaultAPI)+"/v1beta/models/"+url.PathEscape(model)+":generateContent", body)
 	if err != nil {
 		return nil, err
 	}
-	req.Header.Set("x-goog-api-key", c.APIKey)
+	req.Header.Set("x-goog-api-key", c.key)
 	return req, nil
 }
 
@@ -336,10 +278,10 @@ func (geminiVendor) chat(ctx context.Context, h *Handler, c *Credential, payload
 		return nil, errInvalid("model", "Choose a model.")
 	}
 	delete(payload, "model")
-	req, err := newChatRequest(ctx, h.base("gemini", geminiDefaultAPI)+"/v1beta/models/"+url.PathEscape(model)+":streamGenerateContent?alt=sse", payload)
+	req, err := newChatRequest(ctx, h.keyBase(c, "gemini", geminiDefaultAPI)+"/v1beta/models/"+url.PathEscape(model)+":streamGenerateContent?alt=sse", payload)
 	if err != nil {
 		return nil, err
 	}
-	req.Header.Set("x-goog-api-key", c.APIKey)
+	req.Header.Set("x-goog-api-key", c.key)
 	return req, nil
 }

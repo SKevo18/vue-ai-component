@@ -35,4 +35,21 @@ describe("local preferences store", () => {
     localStorage.setItem("t:preferences", "{badger");
     expect(await store.load()).toEqual({});
   });
+
+  it("renames the stored connection ids of the old providers to the service ids once", async () => {
+    localStorage.setItem(
+      "t:preferences",
+      JSON.stringify({ connection: "codex", models: { codex: "gpt-otter", gemini: "gemini-otter", site: "site-otter" }, speechConnection: "openai", speechVoices: { openai: "marin" }, imageModels: { anthropic: "x" } }),
+    );
+    const store = createLocalPreferencesStore({ prefix: "t:" });
+    expect(await store.load()).toEqual({
+      connection: "openai-codex",
+      models: { "openai-codex": "gpt-otter", "google-studio": "gemini-otter", site: "site-otter" },
+      speechConnection: "openai-platform",
+      speechVoices: { "openai-platform": "marin" },
+      imageModels: { "anthropic-claude-platform": "x" },
+    });
+    await store.save({ ...DEFAULT_PREFERENCES, connection: "gemini" });
+    expect((await store.load()).connection).toBe("gemini");
+  });
 });

@@ -56,28 +56,134 @@ createAi({ backend, tools: [createCodeTool({ assetsUrl, pyodideUrl })] });
 
 The folders (`/assets/code-<hash>/`, `/assets/pyodide-<version>-<hash>/`) carry a content hash, so the app server may cache them forever. It serves `/assets/code-*/` with `CODE_WORKER_CSP` from `./vite` (`script-src 'self' blob: 'unsafe-eval' 'wasm-unsafe-eval'`: the JavaScript worker runs each program as a blob script), and the page's policy needs `worker-src 'self'`. The workers reach nothing but the Pyodide folder. Apps with their own kernels (other runtimes, package policies, time limits) build workers from `@skevo18/vue-ai-component/code/worker` and pass `kernel` to `createCodeTool`; `mounts` copies the app's own files into the workspace.
 
-## Subscription sign-ins
+## Services and keys
 
-Users can sign in with plans they already have (ChatGPT through Codex or Sign in with ChatGPT, Claude, Google Antigravity) instead of pasting API keys. The vendors only redirect to their own pages, so the sign-in runs on your server: the Go package `github.com/SKevo18/vue-ai-component/go/aiserver` (directory `go/`) runs the OAuth flows, refreshes tokens and proxies the chat requests, and the app plugs in the signed-in user, a store that seals the credentials, an optional per-provider gate and error rendering. The package ships no Google client: pass the Antigravity OAuth client in `Config.Antigravity`, or that provider is not offered.
+Every model vendor the package talks to is a service with a fixed id, listed in `SERVICES`:
+
+| id | kind | name |
+|---|---|---|
+| `openai-platform` | key | OpenAI Platform |
+| `anthropic-claude-platform` | key | Claude Platform |
+| `google-studio` | key | Google AI Studio |
+| `openai-oauth` | login | ChatGPT |
+| `openai-codex` | login | ChatGPT (Codex) |
+| `anthropic-claude-code` | login | Claude Code |
+| `google-antigravity` | login | Google Antigravity |
+
+Key services take API keys. Login services are subscription sign-ins. The default connection is a sign-in first, then the user's own keys, then the site's keys. The settings list them in the same order.
+
+Connection ids are the service ids for sign-ins and own keys, and `site:<service>` for the site's keys (kind `site`). `createLocalPreferencesStore` renames the connection ids of older versions (`chatgpt`, `codex`, `claude`, `antigravity`, `openai`, `anthropic`, `gemini`) once when it loads.
+
+### Own keys in the browser
+
+`createBrowserKeys` keeps the user's keys in `localStorage` under `<prefix>services` (default prefix `ai:`), several per key service:
+
+```json
+{ "google-studio": { "keys": [{ "id": "3f9a1c2b7d4e5f60", "label": "Home", "key": "AIza...", "enabled": true, "status": { "state": "ok", "at": "2026-12-06T10:00:00Z" } }], "settings": {} } }
+```
+
+Keys of older versions (`<prefix>key:openai`, `key:anthropic`, `key:gemini`) move into the pools on first use and the old entries are removed. The keys never reach your server.
+
+Requests take the usable keys of a service in turn. A key is skipped while it is switched off or invalid, or while its limit lasts. The answer of the vendor decides what happens to the key:
+
+| answer | key | then |
+|---|---|---|
+| 2xx | `ok` | answer |
+| 401, 402, 403, or a 400 that says the key is invalid (Gemini `API_KEY_INVALID`) | `invalid` with the vendor's code and reason, until the key is switched back on or checked | next key |
+| 429 or `insufficient_quota` | `limited` until Retry-After, else for 10 minutes | next key |
+| 5xx or a network error | unchanged | next key |
+| any other 4xx | unchanged | answered as is |
+
+Chat fails over on the HTTP status only, before the answer streams. When every key failed, the last vendor answer comes back. Without a usable key the request fails with `no_keys`, and with only limited keys with `keys_limited`.
+
+Next to the `AiBackend` methods it has `pools()` (secrets masked as `hint`), `addKey(service, secret, label?)` (checks the key by listing models and keeps it when the vendor answers with a limit too), `updateKey(service, id, { label?, enabled? })`, `removeKey(service, id)`, `saveSettings(service, settings)`, `checkKeys(service)` and `clearBrowserKeys()`. `mergeBackends` passes them on, so `AiSettings` finds them on a merged backend.
+
+### Service settings
+
+Each key service has settings, the same JSON for own keys and site keys:
+
+```json
+{
+  "base_url": "https://gateway.example/openai",
+  "chat":   { "model": "gpt-5", "models": ["gpt-5", "o3"], "body": { "store": false } },
+  "image":  { "model": "gpt-image-1" },
+  "speech": { "model": "gpt-4o-mini-tts", "voice": "marin", "body": {} }
+}
+```
+
+`base_url` replaces the vendor origin, for gateways and proxies. `model` is the default model of a use and `voice` the default voice of speech. They fill requests that name none, and they come first in the model lists, so they are what a user gets without choosing. `models` is the site's allowlist and the browser ignores it. `body` is merged into every request body of the use. Nested objects merge and any other value replaces, and the settings win over the app's request. A document may take at most 64 KiB.
+
+The settings editor is a form over this JSON (base URL, the model of each use, the allowlist on the site, the voice) with a JSON editor of the whole object that follows the form. Invalid JSON shows under the editor and blocks saving.
+
+### Sign-ins and site keys on the server
+
+The vendors only redirect sign-ins to their own pages, so they run on your server. The Go package `github.com/SKevo18/vue-ai-component/go/aiserver` (directory `go/`) runs the OAuth flows, refreshes tokens and proxies the requests. It also keeps the site's keys, which an admin manages, and balances and checks them like the browser does. The app plugs in the signed-in user, a store that seals sign-ins, the site document store, an optional gate per service and error rendering. The package ships no Google client, so pass the Antigravity OAuth client in `Config.Antigravity` or that service is not offered.
 
 ```go
 h := aiserver.New(aiserver.Config{
 	Prefix:     "/api/ai/",
-	Providers:  []string{aiserver.Codex, aiserver.Claude, aiserver.Antigravity},
+	Providers:  []string{aiserver.OpenAIOAuth, aiserver.OpenAICodex, aiserver.ClaudeCode, aiserver.GoogleAntigravity},
 	User:       func(r *http.Request) (string, error) { return currentUserID(r) },
-	Store:      credentialStore{}, // Accounts, Load, Save, Delete
+	Store:      credentialStore{}, // sign-ins only
+	SiteStore:  siteStore{},       // LoadSite, SaveSite: one JSON document
+	SiteSecret: siteKey,           // seals site key secrets at rest
+	EnvKeys:    aiserver.EnvKeys(os.Getenv),
+	Admin:      func(r *http.Request, user string) (bool, error) { return isAdmin(user), nil },
+	SiteAllowed: func(r *http.Request, user, service string) (bool, error) { return true, nil },
+	SiteUse:    func(r *http.Request, user, service, use string) error { return dailyLimit(user) },
 	Originator: "myapp",
 })
 mux.Handle("/api/ai/", h)
 ```
 
-In the browser, sign-ins come first and browser-held API keys stay a secondary option:
+Read-only site keys come from the environment, each variable a comma-separated list:
+
+```sh
+AI_KEYS_OPENAI_PLATFORM=sk-one,sk-two
+AI_KEYS_ANTHROPIC_CLAUDE_PLATFORM=sk-ant-one
+AI_KEYS_GOOGLE_STUDIO=AIza-one
+```
+
+Admins can switch env keys off but cannot remove them. The routes, relative to `Prefix`:
+
+```
+GET    status                      {"services": {id: status}}
+POST   oauth/{service}/start       login services
+POST   oauth/{service}/complete
+DELETE oauth/{service}
+GET    {service}/models            a sign-in's models, or the site's for a key service
+POST   {service}/chat
+GET    {service}/image-models
+POST   {service}/images            {"model", "prompt", "size", "quality", "background"}
+GET    {service}/speech-models     {"models": [{"id", "name", "voices"}]}
+POST   {service}/speech            {"model", "text", "voice", "instructions", "format"}
+GET    admin/site                  the site document
+PUT    admin/site                  saves it, 422 `validation` with `fields` on errors
+POST   admin/site/{service}/check  checks every enabled key of the service
+GET    admin/site/{service}/models?use=chat|image|speech
+```
+
+In the browser, `createServerBackend` lists the sign-ins and the site pools the server offers, and `createBrowserKeys` adds the user's own keys:
 
 ```ts
 const backend = mergeBackends(createServerBackend({ baseUrl: "/api/ai" }), createBrowserKeys());
 ```
 
+`createServerBackend` takes `kinds` (`["login", "site"]` by default) and `services`, which orders the listed services and overrides their names and texts by service id. `connection(c, status)` adjusts each connection, for example with a note when a sign-in's `key_match` is false.
+
 `aiservertest` has fake vendors for the app's own tests.
+
+### Site administration
+
+`AiSiteSettings` is the admin page of the site document. It shows the sign-in toggles, then each key service with its keys (add with a label and the secret, remove, switch on and off, the health with its reason and time, env keys read-only), the settings editor, a button that checks the keys and links to the vendor's pages. Google AI Studio has no sign-in, so its card points to the AI Studio key page. One Save sends the document, and the server's field errors show at the fields they name.
+
+```ts
+import { AiSiteSettings, createSiteAdmin } from "@skevo18/vue-ai-component";
+const admin = createSiteAdmin({ baseUrl: "/api/ai" }); // load(), save(input), check(service), models(service, use)
+// <AiSiteSettings :admin="admin" :ai="ai" @saved="..." />
+```
+
+Saved keys go back by id without their secret, so the server keeps it. A new key is sent with its secret. Without `ai` the component reads its texts from the `locale` prop.
 
 ## Images and speech
 
@@ -93,18 +199,9 @@ interface AiBackend {
 }
 ```
 
-`createBrowserKeys` makes images with an OpenAI key (`gpt-image-*` models, `/v1/images/generations`) or a Gemini key (generateContent models with `image` in the id, the size mapped to the nearest of 1:1, 16:9, 9:16, 3:2 and 2:3). It speaks with an OpenAI key (the `tts` models, MP3 from `/v1/audio/speech`, `instructions` only for the gpt-4o voices) or a Gemini key (models with `tts` in the id, the instructions put in front of the text as a style line, the PCM answer wrapped as WAV). Anthropic keys make neither. A custom backend may answer raw `audio/L16` PCM, which the harness wraps as WAV too.
+OpenAI Platform keys make images with the `gpt-image-*` models (`/v1/images/generations`) and speak with the `tts` models (MP3 from `/v1/audio/speech`, `instructions` only for the gpt-4o voices). Google AI Studio keys make images with the generateContent models that have `image` in the id (the size mapped to the nearest of 1:1, 16:9, 9:16, 3:2 and 2:3) and speak with the models that have `tts` in the id (the instructions put in front of the text as a style line, the PCM answer wrapped as WAV). Claude Platform keys make neither. A custom backend may answer raw `audio/L16` PCM, which the harness wraps as WAV too.
 
-`createServerBackend` calls these aiserver routes, which answer `{"data": [{"b64_json", "mime_type"}]}`:
-
-```
-GET  {provider}/image-models   {"models": [{"id", "name"}]}
-POST {provider}/images         {"model", "prompt", "size", "quality", "background"}
-GET  {provider}/speech-models  {"models": [{"id", "name", "voices"}]}
-POST {provider}/speech         {"model", "text", "voice", "instructions", "format"}
-```
-
-The Codex sign-in makes images with `gpt-image-2` through the ChatGPT backend's Codex images endpoint, Sign in with ChatGPT through the Images API with its plan token, and server-stored OpenAI and Gemini keys like the browser keys do. Speech needs an OpenAI or Gemini key. A provider without the feature answers 404 `not_supported`, which the browser reads as no models. Vendor refusals keep their status and code, so a blocked prompt or a rate limit reads as such.
+The Codex sign-in makes images with `gpt-image-2` through the ChatGPT backend's Codex images endpoint, and Sign in with ChatGPT through the Images API with its plan token. A service without the feature answers 404 `not_supported`, which the browser reads as no models. Vendor refusals keep their status and code, so a blocked prompt or a rate limit reads as such.
 
 While an image model is chosen, the model gets the `generate_image` tool (`prompt`, `size`: `square` | `landscape` | `portrait`, `background`: `opaque` | `transparent`). It runs without asking, saves the image as a chat attachment (`attachment://...`, also in `ctx.files()` for `run_code` and the app's tools), returns the URI with the image, and the chat shows it in the tool call. A click opens it full size with a download button. An app or MCP tool of the same name replaces it.
 
@@ -117,6 +214,8 @@ ai.speechReady;
 ai.speechVoices; // of the chosen speech model
 const narration = await ai.synthesizeSpeech("Welcome to the lesson.", { voice: "marin", instructions: "calm and friendly" }); // { blob, mimeType, model, voice }
 ```
+
+Assistant messages have a narrate button while a speech model is chosen. It reads the message aloud through the chosen speech model with its voice, the markdown as plain text without code blocks. Long messages go in chunks of up to 3000 characters, cut at paragraph or sentence ends, and the next chunk is made while the current one plays. A second click stops it.
 
 ## License
 

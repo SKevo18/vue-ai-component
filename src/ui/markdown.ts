@@ -149,3 +149,17 @@ export function sanitizeHtml(html: string): string {
 export function renderMarkdown(source: string): string {
   return sanitizeHtml(md.render(source));
 }
+
+/** the text of markdown as it reads aloud. Blocks end with a blank line and code blocks are left out. */
+export function markdownText(source: string): string {
+  const out: string[] = [];
+  for (const tok of md.parse(source, {})) {
+    if (tok.type === "inline") {
+      for (const child of tok.children ?? []) {
+        if (child.type === "softbreak" || child.type === "hardbreak") out.push("\n");
+        else if (child.type === "text" || child.type === "code_inline") out.push(child.content);
+      }
+    } else if (tok.block && tok.nesting === -1) out.push("\n\n");
+  }
+  return out.join("").replaceAll(/[ \t]*\n[ \t]*\n\s*/g, "\n\n").trim();
+}

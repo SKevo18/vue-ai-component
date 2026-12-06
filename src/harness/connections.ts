@@ -1,9 +1,16 @@
 import { computed, type ComputedRef } from "vue";
-import type { AiBackend, AiConnection } from "../backend/types";
+import type { AiBackend, AiConnection, ConnectionKind } from "../backend/types";
 import { AiError, errorText } from "../core/types";
 import type { Translate } from "../i18n";
 import type { AiPreferences } from "../stores/preferences";
 import type { AiState } from "./types";
+
+const RANK: Record<ConnectionKind, number> = { subscription: 0, key: 1, site: 2 };
+
+/** the usable connections, sign-ins first, then own keys, then the site's. The order within a kind stays. */
+export function usableConnections(connections: AiConnection[]): AiConnection[] {
+  return connections.filter((c) => c.enabled && c.connected).toSorted((a, b) => RANK[a.kind] - RANK[b.kind]);
+}
 
 export interface Target {
   connection: AiConnection;
@@ -27,7 +34,7 @@ interface Dependencies {
 
 export function createConnections(state: AiState, backend: AiBackend, { t, init, setPreferences }: Dependencies): Connections {
   const connection = computed(() => {
-    const usable = state.connections.filter((c) => c.enabled && c.connected);
+    const usable = usableConnections(state.connections);
     return usable.find((c) => c.id === state.preferences.connection) ?? usable[0] ?? null;
   });
   const model = computed(() => {

@@ -182,7 +182,7 @@ func (codexVendor) imageModels(context.Context, *Handler, *Credential) ([]modelI
 // generateImage calls the Codex backend's Images endpoint, which takes the Images API body and answers
 // {"created", "data": [{"b64_json"}]}.
 func (codexVendor) generateImage(ctx context.Context, h *Handler, c *Credential, in imageRequest) (media, error) {
-	req, err := openaiImageRequest(ctx, h.base("codex.api", codexDefaultAPI)+"/codex/images/generations", in)
+	req, err := newJSONRequest(ctx, http.MethodPost, h.base("codex.api", codexDefaultAPI)+"/codex/images/generations", openaiImageBody(in))
 	if err != nil {
 		return media{}, err
 	}

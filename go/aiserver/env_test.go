@@ -32,7 +32,7 @@ func newMemStore(keyed bool) *memStore {
 	return &memStore{keyed: keyed, creds: map[string]stored{}}
 }
 
-func storeKey(user, provider string) string { return user + "/" + provider }
+func storeKey(user, service string) string { return user + "/" + service }
 
 func (s *memStore) key(r *http.Request) ([]byte, error) {
 	k := r.Header.Get("X-Test-Key")
@@ -51,7 +51,7 @@ func (s *memStore) Accounts(r *http.Request, user string) (map[string]aiserver.A
 		if u != user {
 			continue
 		}
-		a := aiserver.Account{Connected: v.c.Access != "" || v.c.APIKey != "", Email: v.c.Email, AccountID: v.c.AccountID, ExpiresAt: v.c.ExpiresAt, ClientID: v.c.ClientID, HostID: v.c.HostID}
+		a := aiserver.Account{Connected: v.c.Access != "", Email: v.c.Email, AccountID: v.c.AccountID, ExpiresAt: v.c.ExpiresAt, ClientID: v.c.ClientID, HostID: v.c.HostID}
 		if key := r.Header.Get("X-Test-Key"); s.keyed && key != "" && a.Connected {
 			m := sha256.Sum256([]byte(key)) == v.fp
 			a.KeyMatch = &m
@@ -61,11 +61,11 @@ func (s *memStore) Accounts(r *http.Request, user string) (map[string]aiserver.A
 	return out, nil
 }
 
-func (s *memStore) Load(r *http.Request, user, provider string) (*aiserver.Credential, error) {
+func (s *memStore) Load(r *http.Request, user, service string) (*aiserver.Credential, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	v, ok := s.creds[storeKey(user, provider)]
-	if !ok || (v.c.Access == "" && v.c.APIKey == "") {
+	v, ok := s.creds[storeKey(user, service)]
+	if !ok || v.c.Access == "" {
 		if ok {
 			c := aiserver.Credential{ClientID: v.c.ClientID, HostID: v.c.HostID}
 			return &c, nil
@@ -93,7 +93,7 @@ func (s *memStore) CanSave(r *http.Request, _, _ string) error {
 	return err
 }
 
-func (s *memStore) Save(r *http.Request, user, provider string, c *aiserver.Credential) error {
+func (s *memStore) Save(r *http.Request, user, service string, c *aiserver.Credential) error {
 	var fp [32]byte
 	if s.keyed {
 		key, err := s.key(r)
@@ -104,16 +104,16 @@ func (s *memStore) Save(r *http.Request, user, provider string, c *aiserver.Cred
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	s.creds[storeKey(user, provider)] = stored{c: *c, fp: fp}
+	s.creds[storeKey(user, service)] = stored{c: *c, fp: fp}
 	return nil
 }
 
 // Delete keeps the Sign in with ChatGPT registration like a host must.
-func (s *memStore) Delete(_ *http.Request, user, provider string) error {
+func (s *memStore) Delete(_ *http.Request, user, service string) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	k := storeKey(user, provider)
-	if v, ok := s.creds[k]; ok && provider == aiserver.ChatGPT {
+	k := storeKey(user, service)
+	if v, ok := s.creds[k]; ok && service == aiserver.OpenAIOAuth {
 		s.creds[k] = stored{c: aiserver.Credential{ClientID: v.c.ClientID, HostID: v.c.HostID}}
 		return nil
 	}
@@ -121,18 +121,18 @@ func (s *memStore) Delete(_ *http.Request, user, provider string) error {
 	return nil
 }
 
-func (s *memStore) get(user, provider string) (aiserver.Credential, bool) {
+func (s *memStore) get(user, service string) (aiserver.Credential, bool) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	v, ok := s.creds[storeKey(user, provider)]
+	v, ok := s.creds[storeKey(user, service)]
 	return v.c, ok
 }
 
 // expire makes the access token due for a refresh.
-func (s *memStore) expire(user, provider string) {
+func (s *memStore) expire(user, service string) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	k := storeKey(user, provider)
+	k := storeKey(user, service)
 	v := s.creds[k]
 	v.c.ExpiresAt = time.Now()
 	s.creds[k] = v
@@ -148,16 +148,21 @@ type env struct {
 }
 
 // newEnv mounts a handler at /api/ai/ for the users named by the X-User header, with the vendor origins of urls.
-func newEnv(t *testing.T, keyed bool, providers []string, urls ...map[string]string) *env {
+func newEnv(t *testing.T, keyed bool, services []string, urls ...map[string]string) *env {
+	return newEnvWith(t, keyed, services, nil, urls...)
+}
+
+// newEnvWith is newEnv with setup changing the Config before the handler is made.
+func newEnvWith(t *testing.T, keyed bool, services []string, setup func(*aiserver.Config), urls ...map[string]string) *env {
 	t.Helper()
 	e := &env{t: t, store: newMemStore(keyed)}
 	base := map[string]string{}
 	for _, u := range urls {
 		maps.Copy(base, u)
 	}
-	e.h = aiserver.New(aiserver.Config{
+	cfg := aiserver.Config{
 		Prefix:    "/api/ai/",
-		Providers: providers,
+		Providers: services,
 		User: func(r *http.Request) (string, error) {
 			if u := r.Header.Get("X-User"); u != "" {
 				return u, nil
@@ -165,24 +170,28 @@ func newEnv(t *testing.T, keyed bool, providers []string, urls ...map[string]str
 			return "", &aiserver.Error{Status: http.StatusUnauthorized, Code: "unauthorized", Message: "Sign in first."}
 		},
 		Store: e.store,
-		Allowed: func(_ *http.Request, _, provider string) (bool, error) {
+		Allowed: func(_ *http.Request, _, service string) (bool, error) {
 			e.mu.Lock()
 			defer e.mu.Unlock()
-			return e.allowed == nil || e.allowed[provider], nil
+			return e.allowed == nil || e.allowed[service], nil
 		},
 		BaseURLs:    base,
 		Originator:  "testapp",
 		AgentName:   "Test App",
 		Antigravity: aiservertest.AntigravityClient,
-	})
+	}
+	if setup != nil {
+		setup(&cfg)
+	}
+	e.h = aiserver.New(cfg)
 	return e
 }
 
-func (e *env) allow(providers ...string) {
+func (e *env) allow(services ...string) {
 	e.mu.Lock()
 	defer e.mu.Unlock()
 	e.allowed = map[string]bool{}
-	for _, p := range providers {
+	for _, p := range services {
 		e.allowed[p] = true
 	}
 }

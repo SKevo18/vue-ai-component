@@ -5,6 +5,7 @@ import { AiError, errorText } from "../core/types";
 import type { Translate } from "../i18n";
 import { IMAGE_SIZES, playableAudio, type ImageShape } from "../providers/media";
 import type { AiPreferences } from "../stores/preferences";
+import { usableConnections } from "./connections";
 import type { AiState, GenerateImageOptions, MediaChoice, SynthesizeSpeechOptions } from "./types";
 
 export const IMAGE_TOOL = "generate_image";
@@ -35,7 +36,7 @@ function createSelection(state: AiState, backend: AiBackend, kind: MediaKind, { 
   const lists = () => (image ? state.imageModels : state.speechModels);
   const chosen = (): [string | null, Record<string, string>] =>
     image ? [state.preferences.imageConnection, state.preferences.imageModels] : [state.preferences.speechConnection, state.preferences.speechModels];
-  const usable = computed(() => state.connections.filter((c) => c.enabled && c.connected));
+  const usable = computed(() => usableConnections(state.connections));
   const pending = new Map<string, Promise<void>>();
 
   const connection = computed(() => {

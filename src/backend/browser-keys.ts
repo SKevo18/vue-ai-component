@@ -1,182 +1,473 @@
 import { base64 } from "../core/attachments";
-import { send } from "../core/sse";
-import { AiError, type Dialect } from "../core/types";
+import { toAiError } from "../core/sse";
+import { AiError } from "../core/types";
 import { audioType, GEMINI_VOICES, geminiImageBody, geminiInline, geminiKind, geminiSpeechBody, openaiImage, openaiImageBody, openaiSpeechBody, openaiSpeechModels, playableAudio, type GeminiAnswer } from "../providers/media";
-import type { AiBackend, AiConnection, AiModel, ChatTransport, ImageRequest, MediaBackend, MediaContent, SpeechRequest } from "./types";
+import { deepMerge, judge, KEY_SERVICES, SERVICE_INFO, settingsErrors, usableKey, type KeyServiceId, type KeyStatus, type ServiceSettings, type ServiceUse } from "./services";
+import { hasKeyPools, type AiBackend, type AiConnection, type AiModel, type BrowserKey, type BrowserPool, type ChatTransport, type ImageRequest, type KeyPools, type MediaBackend, type MediaContent, type SpeechRequest } from "./types";
 
-export type KeyProvider = "openai" | "anthropic" | "gemini";
+const ORIGINS: Record<KeyServiceId, string> = {
+  "openai-platform": "https://api.openai.com",
+  "anthropic-claude-platform": "https://api.anthropic.com",
+  "google-studio": "https://generativelanguage.googleapis.com",
+};
 
-interface Vendor {
-  name: string;
-  dialect: Dialect;
-  keysUrl: string;
-  usageUrl: string;
-}
+/** the browser keys of the old single-key storage, `<prefix>key:<provider>`, and the pools they move to */
+const OLD_KEYS: [string, KeyServiceId][] = [
+  ["openai", "openai-platform"],
+  ["anthropic", "anthropic-claude-platform"],
+  ["gemini", "google-studio"],
+];
 
-const VENDORS: Record<KeyProvider, Vendor> = {
-  openai: { name: "OpenAI", dialect: "responses", keysUrl: "https://platform.openai.com/api-keys", usageUrl: "https://platform.openai.com/usage" },
-  anthropic: { name: "Anthropic", dialect: "messages", keysUrl: "https://console.anthropic.com/settings/keys", usageUrl: "https://console.anthropic.com/settings/usage" },
-  gemini: { name: "Gemini", dialect: "generate", keysUrl: "https://aistudio.google.com/apikey", usageUrl: "https://aistudio.google.com/usage" },
+const MODEL_PATHS: Record<KeyServiceId, string> = {
+  "openai-platform": "/v1/models",
+  "anthropic-claude-platform": "/v1/models?limit=1000",
+  "google-studio": "/v1beta/models?pageSize=1000",
 };
 
 const OPENAI_SKIP = /image|realtime|audio|tts|transcribe|search|instruct|embedding|moderation|dall-e|whisper/;
 
-export interface BrowserKeysOptions {
-  /** default `ai:`; keys live under `<prefix>key:<provider>` */
-  prefix?: string;
-  storage?: Storage;
-  providers?: KeyProvider[];
-  fetch?: typeof fetch;
-  baseUrls?: Partial<Record<KeyProvider, string>>;
+interface StoredKey {
+  id: string;
+  label: string;
+  key: string;
+  enabled: boolean;
+  status: KeyStatus;
 }
 
-export type BrowserKeys = AiBackend &
-  MediaBackend & {
-    saveKey(id: string, key: string | null): Promise<void>;
-    clearBrowserKeys(): Promise<void>;
-  };
+interface StoredPool {
+  keys: StoredKey[];
+  settings: ServiceSettings;
+}
 
-const BASES: Record<KeyProvider, string> = {
-  openai: "https://api.openai.com",
-  anthropic: "https://api.anthropic.com",
-  gemini: "https://generativelanguage.googleapis.com",
-};
+type Stored = Partial<Record<KeyServiceId, StoredPool>>;
+
+export interface BrowserKeysOptions {
+  /** default `ai:`. The pools live under `<prefix>services`. */
+  prefix?: string;
+  storage?: Storage;
+  /** the offered key services in this order, default all of them */
+  services?: KeyServiceId[];
+  fetch?: typeof fetch;
+}
+
+export type BrowserKeys = AiBackend & MediaBackend & KeyPools & Required<Pick<AiBackend, "clearBrowserKeys">>;
 
 function mask(key: string): string {
   return key.length > 12 ? `${key.slice(0, 3)}...${key.slice(-4)}` : "...";
 }
 
-/** how a backend reaches the vendors */
-interface Api {
-  fetch: typeof fetch;
-  base(p: KeyProvider): string;
+function newId(): string {
+  return Array.from(crypto.getRandomValues(new Uint8Array(8)), (b) => b.toString(16).padStart(2, "0")).join("");
 }
 
-type ModelKind = "chat" | "image" | "speech";
-
-function headers(p: KeyProvider, key: string): Record<string, string> {
-  if (p === "openai") return { Authorization: `Bearer ${key}` };
-  if (p === "anthropic") return { "x-api-key": key, "anthropic-version": "2023-06-01", "anthropic-dangerous-direct-browser-access": "true" };
+function headers(s: KeyServiceId, key: string): Record<string, string> {
+  if (s === "openai-platform") return { Authorization: `Bearer ${key}` };
+  if (s === "anthropic-claude-platform") return { "x-api-key": key, "anthropic-version": "2023-06-01", "anthropic-dangerous-direct-browser-access": "true" };
   return { "x-goog-api-key": key };
-}
-
-function missingKey(p: KeyProvider): AiError {
-  return new AiError("auth", `No ${VENDORS[p].name} key is saved`);
-}
-
-async function listModels(api: Api, p: KeyProvider, key: string, kind: ModelKind, signal?: AbortSignal): Promise<AiModel[]> {
-  if (!key) throw missingKey(p);
-  const get = async <T>(path: string) => (await (await send(() => api.fetch(api.base(p) + path, { headers: headers(p, key), signal }), signal)).json()) as T;
-  if (p === "openai") {
-    const all = (await get<{ data?: { id: string; created?: number }[] }>("/v1/models")).data ?? [];
-    if (kind === "speech") return openaiSpeechModels(all);
-    const wanted = kind === "image" ? (id: string) => /^gpt-image/.test(id) : (id: string) => /^(gpt-|chatgpt-|o\d)/.test(id) && !OPENAI_SKIP.test(id);
-    return all
-      .filter((m) => wanted(m.id))
-      .sort((a, b) => (b.created ?? 0) - (a.created ?? 0))
-      .map((m) => ({ id: m.id }));
-  }
-  if (p === "anthropic") {
-    if (kind !== "chat") return [];
-    const res = await get<{ data?: { id: string; display_name?: string }[] }>("/v1/models?limit=1000");
-    return (res.data ?? []).map((m) => ({ id: m.id, name: m.display_name }));
-  }
-  const res = await get<{ models?: { name: string; displayName?: string; supportedGenerationMethods?: string[] }[] }>("/v1beta/models?pageSize=1000");
-  return (res.models ?? [])
-    .filter((m) => m.supportedGenerationMethods?.includes("generateContent") && /gemini/.test(m.name))
-    .map((m) => ({ id: m.name.replace(/^models\//, ""), name: m.displayName, ...(kind === "speech" && { voices: GEMINI_VOICES }) }))
-    .filter((m) => geminiKind(m.id) === kind)
-    .sort((a, b) => b.id.localeCompare(a.id));
-}
-
-async function post(api: Api, p: KeyProvider, key: string, path: string, body: unknown, signal?: AbortSignal): Promise<Response> {
-  if (!key) throw missingKey(p);
-  return send(() => api.fetch(api.base(p) + path, { method: "POST", headers: { ...headers(p, key), "Content-Type": "application/json" }, body: JSON.stringify(body), signal }), signal);
 }
 
 const generateContent = (model: string) => `/v1beta/models/${encodeURIComponent(model)}:generateContent`;
 
-async function generateImage(api: Api, p: KeyProvider, key: string, request: ImageRequest, signal?: AbortSignal): Promise<MediaContent> {
-  if (p === "openai") return openaiImage(await (await post(api, p, key, "/v1/images/generations", openaiImageBody(request), signal)).json());
-  if (p === "gemini") return geminiInline((await (await post(api, p, key, generateContent(request.model), geminiImageBody(request), signal)).json()) as GeminiAnswer, "image");
-  throw new AiError("bad_request", `${VENDORS[p].name} cannot generate images`);
+/** a model list answer of any of the vendors */
+interface VendorModels {
+  data?: { id: string; created?: number; display_name?: string }[];
+  models?: { name: string; displayName?: string; supportedGenerationMethods?: string[] }[];
 }
 
-async function synthesizeSpeech(api: Api, p: KeyProvider, key: string, request: SpeechRequest, signal?: AbortSignal): Promise<MediaContent> {
-  if (p === "openai") return { data: await base64(await (await post(api, p, key, "/v1/audio/speech", openaiSpeechBody(request), signal)).blob()), mimeType: audioType(request.format) };
-  if (p === "gemini") return playableAudio(geminiInline((await (await post(api, p, key, generateContent(request.model), geminiSpeechBody(request), signal)).json()) as GeminiAnswer, "audio"));
-  throw new AiError("bad_request", `${VENDORS[p].name} cannot synthesize speech`);
+/** the models of one use from a vendor's model list */
+function parseModels(s: KeyServiceId, use: ServiceUse, answer: VendorModels): AiModel[] {
+  if (s === "openai-platform") {
+    const all = answer.data ?? [];
+    if (use === "speech") return openaiSpeechModels(all);
+    const wanted = use === "image" ? (id: string) => /^gpt-image/.test(id) : (id: string) => /^(gpt-|chatgpt-|o\d)/.test(id) && !OPENAI_SKIP.test(id);
+    return all
+      .filter((m) => wanted(m.id))
+      .toSorted((a, b) => (b.created ?? 0) - (a.created ?? 0))
+      .map((m) => ({ id: m.id }));
+  }
+  if (s === "anthropic-claude-platform") return (answer.data ?? []).map((m) => ({ id: m.id, name: m.display_name }));
+  return (answer.models ?? [])
+    .filter((m) => m.supportedGenerationMethods?.includes("generateContent") && /gemini/.test(m.name))
+    .map((m) => ({ id: m.name.replace(/^models\//, ""), name: m.displayName, ...(use === "speech" && { voices: GEMINI_VOICES }) }))
+    .filter((m) => geminiKind(m.id) === use)
+    .toSorted((a, b) => b.id.localeCompare(a.id));
 }
 
-export function createBrowserKeys(options: BrowserKeysOptions = {}): BrowserKeys {
-  const prefix = options.prefix ?? "ai:";
-  const storage = () => options.storage ?? globalThis.localStorage;
-  const providers = options.providers ?? (["openai", "anthropic", "gemini"] as KeyProvider[]);
-  const doFetch = options.fetch ?? ((input: RequestInfo | URL, init?: RequestInit) => fetch(input, init));
-  const base = (p: KeyProvider) => options.baseUrls?.[p] ?? BASES[p];
-  const api: Api = { fetch: doFetch, base };
+/** the list with the settings' default model first, and for speech the default voice first */
+function withDefaults(models: AiModel[], settings: ServiceSettings, use: ServiceUse): AiModel[] {
+  const chosen = settings[use]?.model;
+  const voice = use === "speech" ? settings.speech?.voice : undefined;
+  let out = models;
+  if (chosen) out = [models.find((m) => m.id === chosen) ?? { id: chosen }, ...models.filter((m) => m.id !== chosen)];
+  if (voice) out = out.map((m) => ({ ...m, voices: [voice, ...(m.voices ?? []).filter((v) => v !== voice)] }));
+  return out;
+}
 
-  function provider(id: string): KeyProvider {
-    const p = providers.find((x) => x === id);
-    if (!p) throw new AiError("bad_request", `Unknown key provider ${id}`);
-    return p;
+/** throws the vendor error of a failed answer */
+async function ok(res: Response): Promise<Response> {
+  if (res.ok) return res;
+  throw toAiError(res.status, await res.text().catch(() => ""));
+}
+
+const emptyPool = (): StoredPool => ({ keys: [], settings: {} });
+
+function masked(pool: StoredPool | undefined): BrowserPool {
+  return { keys: (pool?.keys ?? []).map((k) => ({ id: k.id, label: k.label, hint: mask(k.key), enabled: k.enabled, status: k.status })), settings: pool?.settings ?? {} };
+}
+
+/** a parsed storage value with every malformed entry dropped */
+function parseStored(raw: string | null | undefined): Stored {
+  let parsed: unknown;
+  try {
+    parsed = raw ? JSON.parse(raw) : null;
+  } catch {
+    return {};
+  }
+  const out: Stored = {};
+  if (!parsed || typeof parsed !== "object") return out;
+  for (const s of KEY_SERVICES) {
+    const pool: Partial<StoredPool> | undefined = Object.hasOwn(parsed, s) ? Reflect.get(parsed, s) : undefined;
+    if (!pool || typeof pool !== "object") continue;
+    const keys = Array.isArray(pool.keys) ? pool.keys.filter((k): k is StoredKey => !!k && typeof k.id === "string" && typeof k.key === "string") : [];
+    out[s] = {
+      keys: keys.map((k) => ({ id: k.id, label: typeof k.label === "string" ? k.label : "", key: k.key, enabled: k.enabled !== false, status: k.status?.state ? k.status : { state: "" } })),
+      settings: pool.settings && typeof pool.settings === "object" ? pool.settings : {},
+    };
+  }
+  return out;
+}
+
+interface PoolStore {
+  load(): Stored;
+  update(change: (doc: Stored) => void): void;
+  /** stores the health of keys and never throws, so the request that measured it still answers */
+  record(s: KeyServiceId, health: Map<string, KeyStatus>): void;
+  clear(): void;
+}
+
+function poolStore(prefix: string, storage: () => Storage | undefined): PoolStore {
+  const docKey = `${prefix}services`;
+  let migrated = false;
+
+  /** moves the keys of the old storage into the pools, once */
+  function migrate(store: Storage) {
+    const found = OLD_KEYS.flatMap(([old, s]) => {
+      const key = store.getItem(`${prefix}key:${old}`)?.trim();
+      return key ? [{ old, s, key }] : [];
+    });
+    if (found.length) {
+      const doc = parseStored(store.getItem(docKey));
+      for (const { s, key } of found) {
+        const pool = (doc[s] ??= emptyPool());
+        if (!pool.keys.some((k) => k.key === key)) pool.keys.push({ id: newId(), label: "", key, enabled: true, status: { state: "" } });
+      }
+      store.setItem(docKey, JSON.stringify(doc));
+      for (const { old } of found) store.removeItem(`${prefix}key:${old}`);
+    }
+    migrated = true;
   }
 
-  function read(id: string): string {
+  function load(): Stored {
     try {
-      return storage()?.getItem(`${prefix}key:${id}`) ?? "";
+      const store = storage();
+      if (!store) return {};
+      if (!migrated) migrate(store);
+      return parseStored(store.getItem(docKey));
     } catch {
-      return "";
+      return {};
+    }
+  }
+
+  function update(change: (doc: Stored) => void) {
+    const doc = load();
+    change(doc);
+    try {
+      storage()?.setItem(docKey, JSON.stringify(doc));
+    } catch {
+      throw new AiError("unknown", "This browser cannot store the keys.");
     }
   }
 
   return {
-    async connections(): Promise<AiConnection[]> {
-      return providers.map((p) => {
-        const key = read(p);
-        return { id: p, kind: "key", dialect: VENDORS[p].dialect, name: VENDORS[p].name, connected: !!key, account: key ? mask(key) : undefined, enabled: true, keysUrl: VENDORS[p].keysUrl, usageUrl: VENDORS[p].usageUrl };
-      });
-    },
-    async saveKey(id, key) {
-      const p = provider(id);
-      const trimmed = key?.trim() ?? "";
-      if (trimmed) await listModels(api, p, trimmed, "chat");
+    load,
+    update,
+    record(s, health) {
+      if (!health.size) return;
       try {
-        if (trimmed) storage()?.setItem(`${prefix}key:${p}`, trimmed);
-        else storage()?.removeItem(`${prefix}key:${p}`);
+        update((doc) => {
+          for (const k of doc[s]?.keys ?? []) k.status = health.get(k.id) ?? k.status;
+        });
       } catch {
-        throw new AiError("unknown", "This browser cannot store the key.");
+        // a browser that refuses to store the health still gets the answer
       }
     },
-    async clearBrowserKeys() {
+    clear() {
+      const doc = load();
+      for (const s of KEY_SERVICES) {
+        const pool = doc[s];
+        if (pool && Object.keys(pool.settings).length) pool.keys = [];
+        else delete doc[s];
+      }
       try {
-        for (const p of Object.keys(VENDORS)) storage()?.removeItem(`${prefix}key:${p}`);
+        if (Object.keys(doc).length) storage()?.setItem(docKey, JSON.stringify(doc));
+        else storage()?.removeItem(docKey);
+        for (const [old] of OLD_KEYS) storage()?.removeItem(`${prefix}key:${old}`);
       } catch {
         throw new AiError("unknown", "This browser cannot remove the keys.");
       }
     },
-    models: (id, signal) => listModels(api, provider(id), read(id), "chat", signal),
-    imageModels: (id, signal) => listModels(api, provider(id), read(id), "image", signal),
-    speechModels: (id, signal) => listModels(api, provider(id), read(id), "speech", signal),
-    generateImage: (id, request, signal) => generateImage(api, provider(id), read(id), request, signal),
-    synthesizeSpeech: (id, request, signal) => synthesizeSpeech(api, provider(id), read(id), request, signal),
+  };
+}
+
+interface Ctx {
+  store: PoolStore;
+  fetch: typeof fetch;
+  /** the next key of each service, kept in memory */
+  counters: Map<KeyServiceId, number>;
+}
+
+type Attempt = (key: string, base: string, settings: ServiceSettings) => Promise<Response>;
+
+const origin = (s: KeyServiceId, settings: ServiceSettings) => (settings.base_url || ORIGINS[s]).replace(/\/+$/, "");
+
+function unusable(s: KeyServiceId, pool: StoredPool, now: number): AiError {
+  const name = SERVICE_INFO[s].name;
+  const untils = pool.keys.flatMap((k) => {
+    const until = k.enabled && k.status.state === "limited" && k.status.until ? Date.parse(k.status.until) : 0;
+    return until > now ? [until] : [];
+  });
+  if (untils.length) return new AiError("rate_limit", `Every ${name} key is limited until ${new Date(Math.min(...untils)).toLocaleTimeString()}.`, 429, "keys_limited");
+  return new AiError("auth", `No usable ${name} key is saved.`, 503, "no_keys");
+}
+
+/**
+ * runs a request with the usable keys of the service in round-robin order. It goes on to the next key on the answers
+ * of the health table and returns the first answer that is not one of them, else the last vendor answer.
+ */
+async function balance(ctx: Ctx, s: KeyServiceId, run: Attempt, signal?: AbortSignal): Promise<Response> {
+  const pool = ctx.store.load()[s] ?? emptyPool();
+  const now = Date.now();
+  const usable = pool.keys.filter((k) => usableKey(k, now));
+  if (!usable.length) throw unusable(s, pool, now);
+  const start = (ctx.counters.get(s) ?? 0) % usable.length;
+  ctx.counters.set(s, start + 1);
+  const base = origin(s, pool.settings);
+  const health = new Map<string, KeyStatus>();
+  let last: Response | null = null;
+  let failure: unknown = null;
+  try {
+    for (const key of [...usable.slice(start), ...usable.slice(0, start)]) {
+      let res: Response;
+      try {
+        res = await run(key.key, base, pool.settings);
+      } catch (e) {
+        if ((e as Error)?.name === "AbortError" || signal?.aborted) throw new AiError("aborted", "aborted");
+        failure = e;
+        continue;
+      }
+      if (res.ok) {
+        health.set(key.id, { state: "ok", at: new Date().toISOString() });
+        return res;
+      }
+      const body = await res.text().catch(() => "");
+      const verdict = judge(res.status, res.headers, body, Date.now());
+      const copy = new Response(body, { status: res.status, statusText: res.statusText, headers: res.headers });
+      if (verdict.kind === "answer") return copy;
+      if (verdict.kind === "invalid" || verdict.kind === "limited") health.set(key.id, verdict.status);
+      last = copy;
+    }
+  } finally {
+    ctx.store.record(s, health);
+  }
+  if (last) return last;
+  throw new AiError("network", (failure as Error)?.message || "network error");
+}
+
+const fetchModels = (ctx: Ctx, s: KeyServiceId, key: string, base: string, signal?: AbortSignal) => ctx.fetch(base + MODEL_PATHS[s], { headers: headers(s, key), signal });
+
+/** a JSON post with the key of each attempt */
+function post(ctx: Ctx, s: KeyServiceId, path: string, body: Record<string, unknown>, signal?: AbortSignal): Attempt {
+  return (key, base) => ctx.fetch(base + path, { method: "POST", headers: { ...headers(s, key), "Content-Type": "application/json" }, body: JSON.stringify(body), signal });
+}
+
+async function listModels(ctx: Ctx, s: KeyServiceId, use: ServiceUse, signal?: AbortSignal): Promise<AiModel[]> {
+  if (s === "anthropic-claude-platform" && use !== "chat") return [];
+  const res = await ok(await balance(ctx, s, (key, base) => fetchModels(ctx, s, key, base, signal), signal));
+  const answer: VendorModels = await res.json();
+  return withDefaults(parseModels(s, use, answer), ctx.store.load()[s]?.settings ?? {}, use);
+}
+
+async function generateImage(ctx: Ctx, s: KeyServiceId, request: ImageRequest, signal?: AbortSignal): Promise<MediaContent> {
+  if (s === "anthropic-claude-platform") throw new AiError("bad_request", `${SERVICE_INFO[s].name} cannot generate images`);
+  const use = ctx.store.load()[s]?.settings.image;
+  const req = { ...request, model: request.model || use?.model || "" };
+  if (!req.model) throw new AiError("bad_request", "No image model is chosen.");
+  if (s === "openai-platform") {
+    const res = await ok(await balance(ctx, s, post(ctx, s, "/v1/images/generations", deepMerge(openaiImageBody(req), use?.body), signal), signal));
+    return openaiImage(await res.json());
+  }
+  const res = await ok(await balance(ctx, s, post(ctx, s, generateContent(req.model), deepMerge(geminiImageBody(req), use?.body), signal), signal));
+  const answer: GeminiAnswer = await res.json();
+  return geminiInline(answer, "image");
+}
+
+async function synthesizeSpeech(ctx: Ctx, s: KeyServiceId, request: SpeechRequest, signal?: AbortSignal): Promise<MediaContent> {
+  if (s === "anthropic-claude-platform") throw new AiError("bad_request", `${SERVICE_INFO[s].name} cannot synthesize speech`);
+  const use = ctx.store.load()[s]?.settings.speech;
+  const voice = request.voice || use?.voice;
+  const req: SpeechRequest = { ...request, model: request.model || use?.model || "", ...(voice && { voice }) };
+  if (!req.model) throw new AiError("bad_request", "No speech model is chosen.");
+  if (s === "openai-platform") {
+    const res = await ok(await balance(ctx, s, post(ctx, s, "/v1/audio/speech", deepMerge(openaiSpeechBody(req), use?.body), signal), signal));
+    return { data: await base64(await res.blob()), mimeType: audioType(req.format) };
+  }
+  const res = await ok(await balance(ctx, s, post(ctx, s, generateContent(req.model), deepMerge(geminiSpeechBody(req), use?.body), signal), signal));
+  const answer: GeminiAnswer = await res.json();
+  return playableAudio(geminiInline(answer, "audio"));
+}
+
+/** the chat request of one attempt. Settings fill a missing model and their body wins over the app's. */
+function chatAttempt(ctx: Ctx, s: KeyServiceId, model: string, body: Record<string, unknown>, signal?: AbortSignal): Attempt {
+  return (key, base, settings) => {
+    const chosen = model || settings.chat?.model || "";
+    const payload = deepMerge(chosen ? { ...body, model: chosen } : body, settings.chat?.body);
+    const init = (data: unknown): RequestInit => ({ method: "POST", headers: { ...headers(s, key), "Content-Type": "application/json", Accept: "text/event-stream" }, body: JSON.stringify(data), signal });
+    if (s === "openai-platform") return ctx.fetch(`${base}/v1/responses`, init(payload));
+    if (s === "anthropic-claude-platform") return ctx.fetch(`${base}/v1/messages`, init(payload));
+    const { model: geminiModel, ...rest } = payload;
+    return ctx.fetch(`${base}/v1beta/models/${encodeURIComponent(String(geminiModel ?? ""))}:streamGenerateContent?alt=sse`, init(rest));
+  };
+}
+
+/** a new key, stored when the vendor lists models with it or answers with a limit */
+async function addKey(ctx: Ctx, s: KeyServiceId, secret: string, label: string): Promise<BrowserKey> {
+  const key = secret.trim();
+  if (!key) throw new AiError("bad_request", "The key is empty.");
+  let res: Response;
+  try {
+    res = await fetchModels(ctx, s, key, origin(s, ctx.store.load()[s]?.settings ?? {}));
+  } catch (e) {
+    throw new AiError("network", (e as Error)?.message || "network error");
+  }
+  const body = res.ok ? "" : await res.text().catch(() => "");
+  const verdict = judge(res.status, res.headers, body, Date.now());
+  if (verdict.kind !== "ok" && verdict.kind !== "limited") throw toAiError(res.status, body);
+  const stored: StoredKey = { id: newId(), label: label.trim(), key, enabled: true, status: verdict.status };
+  ctx.store.update((doc) => (doc[s] ??= emptyPool()).keys.push(stored));
+  return { id: stored.id, label: stored.label, hint: mask(key), enabled: true, status: stored.status };
+}
+
+async function checkKeys(ctx: Ctx, s: KeyServiceId): Promise<BrowserPool> {
+  const pool = ctx.store.load()[s] ?? emptyPool();
+  const base = origin(s, pool.settings);
+  const health = new Map<string, KeyStatus>();
+  await Promise.all(
+    pool.keys
+      .filter((k) => k.enabled)
+      .map(async (k) => {
+        const res = await fetchModels(ctx, s, k.key, base).catch(() => null);
+        if (!res) return;
+        const verdict = judge(res.status, res.headers, res.ok ? "" : await res.text().catch(() => ""), Date.now());
+        if (verdict.kind === "ok" || verdict.kind === "invalid" || verdict.kind === "limited") health.set(k.id, verdict.status);
+      }),
+  );
+  ctx.store.update((doc) => {
+    for (const k of doc[s]?.keys ?? []) k.status = health.get(k.id) ?? k.status;
+  });
+  return masked(ctx.store.load()[s]);
+}
+
+/**
+ * The user's own API keys in browser storage, several per key service. Requests balance over the usable keys of a
+ * service and skip failing keys, recording why they failed.
+ */
+export function createBrowserKeys(options: BrowserKeysOptions = {}): BrowserKeys {
+  const store = poolStore(options.prefix ?? "ai:", () => options.storage ?? globalThis.localStorage);
+  const services = options.services ?? KEY_SERVICES;
+  const ctx: Ctx = { store, fetch: options.fetch ?? ((input: RequestInfo | URL, init?: RequestInit) => fetch(input, init)), counters: new Map() };
+
+  function keyService(id: string): KeyServiceId {
+    const s = services.find((x) => x === id);
+    if (!s) throw new AiError("bad_request", `Unknown key service ${id}`);
+    return s;
+  }
+
+  return {
+    async connections(): Promise<AiConnection[]> {
+      const doc = store.load();
+      return services.map((s) => {
+        const { name, dialect, keysUrl, docsUrl, usageUrl } = SERVICE_INFO[s];
+        const connected = (doc[s]?.keys ?? []).some((k) => k.enabled && k.status.state !== "invalid");
+        return { id: s, kind: "key", dialect, name, connected, enabled: true, keysUrl, docsUrl, usageUrl };
+      });
+    },
+    async pools() {
+      const doc = store.load();
+      return Object.fromEntries(services.map((s) => [s, masked(doc[s])]));
+    },
+    addKey: (id, secret, label = "") => addKey(ctx, keyService(id), secret, label),
+    async updateKey(id, keyId, patch) {
+      const s = keyService(id);
+      store.update((doc) => {
+        const k = doc[s]?.keys.find((x) => x.id === keyId);
+        if (!k) throw new AiError("bad_request", "The key is not saved.");
+        if (patch.label !== undefined) k.label = patch.label.trim();
+        if (patch.enabled !== undefined) {
+          // switching a key back on gives an invalid key another chance
+          if (patch.enabled && !k.enabled && k.status.state === "invalid") k.status = { state: "" };
+          k.enabled = patch.enabled;
+        }
+      });
+    },
+    async removeKey(id, keyId) {
+      const s = keyService(id);
+      store.update((doc) => {
+        const pool = doc[s];
+        if (pool) pool.keys = pool.keys.filter((k) => k.id !== keyId);
+      });
+    },
+    async saveSettings(id, settings) {
+      const s = keyService(id);
+      const fields = Object.keys(settingsErrors(settings));
+      if (fields.length) throw new AiError("bad_request", `The settings are not valid: ${fields.join(", ") || "settings"}.`, 422, "validation");
+      store.update((doc) => {
+        (doc[s] ??= emptyPool()).settings = settings;
+      });
+    },
+    checkKeys: async (id) => checkKeys(ctx, keyService(id)),
+    clearBrowserKeys: async () => store.clear(),
+    models: (id, signal) => listModels(ctx, keyService(id), "chat", signal),
+    imageModels: (id, signal) => listModels(ctx, keyService(id), "image", signal),
+    speechModels: (id, signal) => listModels(ctx, keyService(id), "speech", signal),
+    generateImage: (id, request, signal) => generateImage(ctx, keyService(id), request, signal),
+    synthesizeSpeech: (id, request, signal) => synthesizeSpeech(ctx, keyService(id), request, signal),
+    /** fails over on the HTTP status only, before any body streams */
     transport(id): ChatTransport {
-      const p = provider(id);
-      return ({ model, body }, signal) => {
-        const key = read(p);
-        if (!key) return Promise.reject(missingKey(p));
-        const init = (payload: unknown): RequestInit => ({ method: "POST", headers: { ...headers(p, key), "Content-Type": "application/json", Accept: "text/event-stream" }, body: JSON.stringify(payload), signal });
-        if (p === "openai") return doFetch(`${base(p)}/v1/responses`, init(body));
-        if (p === "anthropic") return doFetch(`${base(p)}/v1/messages`, init(body));
-        const rest = { ...body };
-        delete rest.model;
-        return doFetch(`${base(p)}/v1beta/models/${encodeURIComponent(model)}:streamGenerateContent?alt=sse`, init(rest));
-      };
+      const s = keyService(id);
+      return ({ model, body }, signal) => balance(ctx, s, chatAttempt(ctx, s, model, body, signal), signal);
     },
   };
 }
 
-/** each id goes to the first backend that lists it; a backend that fails to list is skipped unless all fail */
+/** the pool methods of a merged backend, each sent to the backend that lists the key service */
+function mergePools(merged: AiBackend, backends: AiBackend[], owner: (id: string) => Promise<AiBackend>) {
+  const lists = backends.flatMap((b) => (b.pools ? [b.pools.bind(b)] : []));
+  if (!lists.length) return;
+  async function pool(service: KeyServiceId): Promise<KeyPools> {
+    const b = await owner(service);
+    if (!hasKeyPools(b)) throw new AiError("bad_request", `${service} has no key pool`);
+    return b;
+  }
+  // the first backend wins a service, like it wins a connection id
+  merged.pools = async () => Object.assign({}, ...(await Promise.all(lists.map((list) => list()))).toReversed());
+  merged.addKey = async (service, secret, label) => (await pool(service)).addKey(service, secret, label);
+  merged.updateKey = async (service, id, patch) => (await pool(service)).updateKey(service, id, patch);
+  merged.removeKey = async (service, id) => (await pool(service)).removeKey(service, id);
+  merged.saveSettings = async (service, settings) => (await pool(service)).saveSettings(service, settings);
+  merged.checkKeys = async (service) => (await pool(service)).checkKeys(service);
+}
+
+/** each id goes to the first backend that lists it. A backend that fails to list is skipped unless all fail. */
 export function mergeBackends(...backends: AiBackend[]): AiBackend & MediaBackend {
   const owners = new Map<string, AiBackend>();
   async function owner(id: string): Promise<AiBackend> {
@@ -189,14 +480,16 @@ export function mergeBackends(...backends: AiBackend[]): AiBackend & MediaBacken
     async connections() {
       const settled = await Promise.allSettled(backends.map((b) => b.connections()));
       const rejected = settled.filter((r): r is PromiseRejectedResult => r.status === "rejected");
-      if (rejected.length && rejected.length === settled.length) throw rejected[0]!.reason;
+      const first = rejected[0];
+      if (first && rejected.length === settled.length) throw first.reason;
       const out: AiConnection[] = [];
       owners.clear();
       settled.forEach((result, i) => {
-        if (result.status === "rejected") return;
+        const backend = backends[i];
+        if (result.status === "rejected" || !backend) return;
         for (const c of result.value) {
           if (owners.has(c.id)) continue;
-          owners.set(c.id, backends[i]!);
+          owners.set(c.id, backend);
           out.push(c);
         }
       });
@@ -217,11 +510,6 @@ export function mergeBackends(...backends: AiBackend[]): AiBackend & MediaBacken
       if (!b.logout) throw new AiError("bad_request", `${id} cannot sign out`);
       return b.logout(id);
     },
-    async saveKey(id, key) {
-      const b = await owner(id);
-      if (!b.saveKey) throw new AiError("bad_request", `${id} does not take a key`);
-      return b.saveKey(id, key);
-    },
     models: async (id, signal) => (await owner(id)).models(id, signal),
     imageModels: async (id, signal) => (await (await owner(id)).imageModels?.(id, signal)) ?? [],
     speechModels: async (id, signal) => (await (await owner(id)).speechModels?.(id, signal)) ?? [],
@@ -239,9 +527,10 @@ export function mergeBackends(...backends: AiBackend[]): AiBackend & MediaBacken
       return async (request, signal) => (await owner(id)).transport(id)(request, signal);
     },
   };
-  const browserBackends = backends.filter((b) => b.clearBrowserKeys);
-  if (browserBackends.length) merged.clearBrowserKeys = async () => {
-    await Promise.all(browserBackends.map((b) => b.clearBrowserKeys!()));
+  mergePools(merged, backends, owner);
+  const clears = backends.flatMap((b) => (b.clearBrowserKeys ? [b.clearBrowserKeys.bind(b)] : []));
+  if (clears.length) merged.clearBrowserKeys = async () => {
+    await Promise.all(clears.map((clear) => clear()));
   };
   return merged;
 }

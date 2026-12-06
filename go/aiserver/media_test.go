@@ -43,16 +43,16 @@ func jsonOf(t *testing.T, body []byte) map[string]any {
 func TestCodexImages(t *testing.T) {
 	f := aiservertest.NewVendors(t)
 	f.Originator = "testapp"
-	e := newEnv(t, false, []string{aiserver.Codex, aiserver.Claude}, f.BaseURLs())
+	e := newEnv(t, false, []string{aiserver.OpenAICodex, aiserver.ClaudeCode}, f.BaseURLs())
 	f.Lock()
 	f.Access = "codex-token"
 	f.Unlock()
-	if err := e.store.Save(nil, "alice", aiserver.Codex, &aiserver.Credential{Access: "codex-token", Refresh: "rt", AccountID: "acct-1", ExpiresAt: time.Now().Add(time.Hour)}); err != nil {
+	if err := e.store.Save(nil, "alice", aiserver.OpenAICodex, &aiserver.Credential{Access: "codex-token", Refresh: "rt", AccountID: "acct-1", ExpiresAt: time.Now().Add(time.Hour)}); err != nil {
 		t.Fatal(err)
 	}
 
-	e.expect(e.call("alice", http.MethodGet, "/codex/image-models", ""), http.StatusOK, `{"models":[{"id":"gpt-image-2","name":"gpt-image-2"}]}`, "codex image models")
-	got := e.media("alice", "/codex/images", `{"model":"gpt-image-2","prompt":" a red fox ","size":"1536x1024","quality":"high","background":"transparent"}`)
+	e.expect(e.call("alice", http.MethodGet, "/openai-codex/image-models", ""), http.StatusOK, `{"models":[{"id":"gpt-image-2","name":"gpt-image-2"}]}`, "codex image models")
+	got := e.media("alice", "/openai-codex/images", `{"model":"gpt-image-2","prompt":" a red fox ","size":"1536x1024","quality":"high","background":"transparent"}`)
 	if got.Data[0].B64 != aiservertest.Image || got.Data[0].MimeType != "image/png" {
 		t.Fatalf("codex image = %+v", got)
 	}
@@ -67,28 +67,28 @@ func TestCodexImages(t *testing.T) {
 		t.Fatalf("codex image body = %v, want %v", sent, want)
 	}
 
-	e.expect(e.call("alice", http.MethodPost, "/codex/images", `{"model":"gpt-image-2","prompt":"a forbidden fox"}`), http.StatusBadRequest, `"code":"moderation_blocked"`, "vendor refusal keeps its status and code")
-	e.expect(e.call("alice", http.MethodPost, "/codex/images", `{"model":"gpt-image-2","prompt":"  "}`), http.StatusUnprocessableEntity, "prompt", "empty prompt")
-	e.expect(e.call("alice", http.MethodPost, "/codex/images", `{"model":"gpt-image-2","prompt":"fox","size":"huge"}`), http.StatusUnprocessableEntity, "size", "malformed size")
-	e.expect(e.call("bob", http.MethodPost, "/codex/images", `{"model":"gpt-image-2","prompt":"fox"}`), http.StatusForbidden, "not_connected", "bob has no sign-in")
+	e.expect(e.call("alice", http.MethodPost, "/openai-codex/images", `{"model":"gpt-image-2","prompt":"a forbidden fox"}`), http.StatusBadRequest, `"code":"moderation_blocked"`, "vendor refusal keeps its status and code")
+	e.expect(e.call("alice", http.MethodPost, "/openai-codex/images", `{"model":"gpt-image-2","prompt":"  "}`), http.StatusUnprocessableEntity, "prompt", "empty prompt")
+	e.expect(e.call("alice", http.MethodPost, "/openai-codex/images", `{"model":"gpt-image-2","prompt":"fox","size":"huge"}`), http.StatusUnprocessableEntity, "size", "malformed size")
+	e.expect(e.call("bob", http.MethodPost, "/openai-codex/images", `{"model":"gpt-image-2","prompt":"fox"}`), http.StatusForbidden, "not_connected", "bob has no sign-in")
 
-	for _, path := range []string{"/codex/speech-models", "/claude/image-models", "/claude/speech-models"} {
+	for _, path := range []string{"/openai-codex/speech-models", "/anthropic-claude-code/image-models", "/anthropic-claude-code/speech-models"} {
 		e.expect(e.call("alice", http.MethodGet, path, ""), http.StatusNotFound, `"code":"not_supported"`, path)
 	}
-	e.expect(e.call("alice", http.MethodPost, "/codex/speech", `{"model":"tts-1","text":"hi"}`), http.StatusNotFound, `"code":"not_supported"`, "codex speech")
+	e.expect(e.call("alice", http.MethodPost, "/openai-codex/speech", `{"model":"tts-1","text":"hi"}`), http.StatusNotFound, `"code":"not_supported"`, "codex speech")
 
-	e.allow(aiserver.Claude)
-	e.expect(e.call("alice", http.MethodPost, "/codex/images", `{"model":"gpt-image-2","prompt":"fox"}`), http.StatusForbidden, "oauth_disabled", "gated provider")
+	e.allow(aiserver.ClaudeCode)
+	e.expect(e.call("alice", http.MethodPost, "/openai-codex/images", `{"model":"gpt-image-2","prompt":"fox"}`), http.StatusForbidden, "oauth_disabled", "gated provider")
 }
 
 func TestChatGPTImages(t *testing.T) {
 	issuer := aiservertest.NewIssuer(t)
-	e := newEnv(t, false, []string{aiserver.ChatGPT}, issuer.BaseURLs())
-	if err := e.store.Save(nil, "alice", aiserver.ChatGPT, &aiserver.Credential{Access: "at-1", Refresh: "rt-1", ExpiresAt: time.Now().Add(time.Hour)}); err != nil {
+	e := newEnv(t, false, []string{aiserver.OpenAIOAuth}, issuer.BaseURLs())
+	if err := e.store.Save(nil, "alice", aiserver.OpenAIOAuth, &aiserver.Credential{Access: "at-1", Refresh: "rt-1", ExpiresAt: time.Now().Add(time.Hour)}); err != nil {
 		t.Fatal(err)
 	}
-	e.expect(e.call("alice", http.MethodGet, "/chatgpt/image-models", ""), http.StatusOK, `"id":"gpt-image-2"`, "chatgpt image models")
-	if got := e.media("alice", "/chatgpt/images", `{"model":"gpt-image-2","prompt":"fox"}`); got.Data[0].B64 != aiservertest.Image {
+	e.expect(e.call("alice", http.MethodGet, "/openai-oauth/image-models", ""), http.StatusOK, `"id":"gpt-image-2"`, "chatgpt image models")
+	if got := e.media("alice", "/openai-oauth/images", `{"model":"gpt-image-2","prompt":"fox"}`); got.Data[0].B64 != aiservertest.Image {
 		t.Fatalf("chatgpt image = %+v", got)
 	}
 	issuer.Lock()
@@ -101,19 +101,16 @@ func TestChatGPTImages(t *testing.T) {
 
 func TestKeyMedia(t *testing.T) {
 	f := aiservertest.NewKeys(t)
-	e := newEnv(t, false, []string{aiserver.OpenAI, aiserver.Anthropic, aiserver.Gemini}, f.BaseURLs())
-	for _, p := range []string{"openai", "anthropic", "gemini"} {
-		e.expect(e.call("alice", http.MethodPut, "/keys/"+p, `{"api_key":"good"}`), http.StatusOK, `"connected":true`, p+" key")
-	}
+	e := newSiteEnv(t, goodSite, nil, f.BaseURLs())
 	last := func() (*http.Request, map[string]any) {
 		f.Lock()
 		defer f.Unlock()
 		return f.Last, jsonOf(t, f.Body)
 	}
 
-	e.expect(e.call("alice", http.MethodGet, "/openai/models", ""), http.StatusOK, `{"models":[{"id":"gpt-5","name":"gpt-5"},{"id":"o3","name":"o3"},{"id":"gpt-4o","name":"gpt-4o"}]}`, "chat models leave media out")
-	e.expect(e.call("alice", http.MethodGet, "/openai/image-models", ""), http.StatusOK, `{"models":[{"id":"gpt-image-1","name":"gpt-image-1"}]}`, "openai image models")
-	rec := e.call("alice", http.MethodGet, "/openai/speech-models", "")
+	e.expect(e.call("alice", http.MethodGet, "/openai-platform/models", ""), http.StatusOK, `{"models":[{"id":"gpt-5","name":"gpt-5"},{"id":"o3","name":"o3"},{"id":"gpt-4o","name":"gpt-4o"}]}`, "chat models leave media out")
+	e.expect(e.call("alice", http.MethodGet, "/openai-platform/image-models", ""), http.StatusOK, `{"models":[{"id":"gpt-image-1","name":"gpt-image-1"}]}`, "openai image models")
+	rec := e.call("alice", http.MethodGet, "/openai-platform/speech-models", "")
 	var speech struct {
 		Models []struct {
 			ID     string   `json:"id"`
@@ -125,36 +122,36 @@ func TestKeyMedia(t *testing.T) {
 		t.Fatalf("openai speech models: %s", rec.Body.String())
 	}
 
-	if got := e.media("alice", "/openai/images", `{"model":"gpt-image-1","prompt":"fox","size":"1024x1024"}`); got.Data[0].B64 != aiservertest.Image {
+	if got := e.media("alice", "/openai-platform/images", `{"model":"gpt-image-1","prompt":"fox","size":"1024x1024"}`); got.Data[0].B64 != aiservertest.Image {
 		t.Fatalf("openai image = %+v", got)
 	}
 	if req, sent := last(); req.URL.Path != "/v1/images/generations" || req.Header.Get("Authorization") != "Bearer good" || sent["n"] != float64(1) || sent["size"] != "1024x1024" || sent["background"] != nil {
 		t.Fatalf("openai image request: %s %v", req.URL.Path, sent)
 	}
 
-	got := e.media("alice", "/openai/speech", `{"model":"tts-1","text":"Ahoj","instructions":"calm"}`)
+	got := e.media("alice", "/openai-platform/speech", `{"model":"tts-1","text":"Ahoj","instructions":"calm"}`)
 	if got.Data[0].MimeType != "audio/mpeg" || got.Data[0].B64 != base64.StdEncoding.EncodeToString([]byte(aiservertest.Speech)) {
 		t.Fatalf("openai speech = %+v", got)
 	}
 	if req, sent := last(); req.URL.Path != "/v1/audio/speech" || sent["input"] != "Ahoj" || sent["voice"] != "alloy" || sent["response_format"] != "mp3" || sent["instructions"] != nil {
 		t.Fatalf("tts-1 request takes no instructions: %v", sent)
 	}
-	e.media("alice", "/openai/speech", `{"model":"gpt-4o-mini-tts","text":"Ahoj","instructions":"calm","format":"wav"}`)
+	e.media("alice", "/openai-platform/speech", `{"model":"gpt-4o-mini-tts","text":"Ahoj","instructions":"calm","format":"wav"}`)
 	if _, sent := last(); sent["voice"] != "marin" || sent["instructions"] != "calm" || sent["response_format"] != "wav" {
 		t.Fatalf("gpt-4o-mini-tts request: %v", sent)
 	}
 
-	e.expect(e.call("alice", http.MethodGet, "/gemini/image-models", ""), http.StatusOK, `{"models":[{"id":"gemini-2.5-flash-image","name":"Nano Banana"}]}`, "gemini image models")
-	e.expect(e.call("alice", http.MethodGet, "/gemini/speech-models", ""), http.StatusOK, `{"models":[{"id":"gemini-2.5-flash-preview-tts","name":"Flash TTS","voices":["Kore",`, "gemini speech models")
-	e.media("alice", "/gemini/images", `{"model":"gemini-2.5-flash-image","prompt":"fox","size":"1536x1024"}`)
+	e.expect(e.call("alice", http.MethodGet, "/google-studio/image-models", ""), http.StatusOK, `{"models":[{"id":"gemini-2.5-flash-image","name":"Nano Banana"}]}`, "gemini image models")
+	e.expect(e.call("alice", http.MethodGet, "/google-studio/speech-models", ""), http.StatusOK, `{"models":[{"id":"gemini-2.5-flash-preview-tts","name":"Flash TTS","voices":["Kore",`, "gemini speech models")
+	e.media("alice", "/google-studio/images", `{"model":"gemini-2.5-flash-image","prompt":"fox","size":"1536x1024"}`)
 	req, sent := last()
 	config, _ := sent["generationConfig"].(map[string]any)
 	if req.URL.Path != "/v1beta/models/gemini-2.5-flash-image:generateContent" || req.Header.Get("x-goog-api-key") != "good" || !reflect.DeepEqual(config, map[string]any{"responseModalities": []any{"IMAGE"}, "imageConfig": map[string]any{"aspectRatio": "3:2"}}) {
 		t.Fatalf("gemini image request: %s %v", req.URL.Path, sent)
 	}
-	e.expect(e.call("alice", http.MethodPost, "/gemini/images", `{"model":"gemini-2.5-flash-image","prompt":"refuse this"}`), http.StatusUnprocessableEntity, "I cannot draw that.", "text without an image")
+	e.expect(e.call("alice", http.MethodPost, "/google-studio/images", `{"model":"gemini-2.5-flash-image","prompt":"refuse this"}`), http.StatusUnprocessableEntity, "I cannot draw that.", "text without an image")
 
-	got = e.media("alice", "/gemini/speech", `{"model":"gemini-2.5-flash-preview-tts","text":"Ahoj","instructions":"Read calmly:"}`)
+	got = e.media("alice", "/google-studio/speech", `{"model":"gemini-2.5-flash-preview-tts","text":"Ahoj","instructions":"Read calmly:"}`)
 	_, sent = last()
 	contents, _ := json.Marshal(sent["contents"])
 	if string(contents) != `[{"parts":[{"text":"Read calmly: Ahoj"}],"role":"user"}]` {
@@ -170,7 +167,7 @@ func TestKeyMedia(t *testing.T) {
 		t.Fatalf("gemini speech is not the PCM as WAV: %s %x", got.Data[0].MimeType, wav)
 	}
 
-	e.media("alice", "/gemini/speech", `{"model":"gemini-3.8-flash-tts","text":"Ahoj","instructions":"Read calmly:","voice":"Charon"}`)
+	e.media("alice", "/google-studio/speech", `{"model":"gemini-3.8-flash-tts","text":"Ahoj","instructions":"Read calmly:","voice":"Charon"}`)
 	_, sent = last()
 	if contents, _ := json.Marshal(sent["contents"]); string(contents) != `[{"parts":[{"speech_metadata":{"style":"Read calmly"},"text":"Ahoj"}],"role":"user"}]` {
 		t.Fatalf("gemini 3.8 speech reads the style aloud: %s", contents)
@@ -179,6 +176,6 @@ func TestKeyMedia(t *testing.T) {
 		t.Fatalf("gemini 3.8 voice: %s", config)
 	}
 
-	e.expect(e.call("alice", http.MethodGet, "/anthropic/image-models", ""), http.StatusNotFound, `"code":"not_supported"`, "anthropic images")
-	e.expect(e.call("alice", http.MethodPost, "/openai/speech", `{"model":"tts-1","text":"hi","voice":"no voice"}`), http.StatusUnprocessableEntity, "voice", "malformed voice")
+	e.expect(e.call("alice", http.MethodGet, "/anthropic-claude-platform/image-models", ""), http.StatusNotFound, `"code":"not_supported"`, "anthropic images")
+	e.expect(e.call("alice", http.MethodPost, "/openai-platform/speech", `{"model":"tts-1","text":"hi","voice":"no voice"}`), http.StatusUnprocessableEntity, "voice", "malformed voice")
 }

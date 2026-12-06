@@ -1,7 +1,10 @@
 // Package aiserver is the server side of vue-ai-component's createServerBackend. It signs users in to AI vendors
 // with the subscriptions they already have (ChatGPT through the Codex CLI and through Sign in with ChatGPT, Claude,
-// Google Antigravity) or with API keys, keeps the credentials through a host Store, refreshes subscription tokens and
-// proxies the browser's vendor-native chat requests, streaming the answers back.
+// Google Antigravity), keeps those sign-ins through a host Store, refreshes their tokens and proxies the browser's
+// vendor-native chat requests, streaming the answers back. Key services (OpenAI Platform, Claude Platform, Google
+// AI Studio) run on the site's own API keys. An admin manages their pools in one document the host stores
+// (SiteStore), read-only keys may come from the environment, and the handler balances them round robin with
+// failover and key health. Users' own API keys never reach the server.
 //
 // The vendors redirect only to addresses registered for their own clients, so a web app on its own domain never
 // receives an OAuth callback. Each flow uses the least painful step its vendor offers instead: Codex has a device
@@ -10,27 +13,31 @@
 //
 // Routes, relative to Config.Prefix:
 //
-//	GET    status                     {"providers": {id: status}}
-//	PUT    keys/{provider}            {"api_key"} verifies and stores a key, answers the status
-//	DELETE keys/{provider}            204
-//	POST   oauth/{provider}/start     {"flow": "device"|"code", "login_id", ...}
-//	POST   oauth/{provider}/complete  {"login_id", "code"} answers the status, or 202 {"pending": true}
-//	DELETE oauth/{provider}           204, revoking the vendor session where the vendor allows it
-//	GET    {provider}/models          {"models": [{"id", "name"}]}
-//	POST   {provider}/chat            the vendor's native request, the answer streamed back unchanged
-//	GET    {provider}/image-models    {"models": [{"id", "name"}]}
-//	POST   {provider}/images          {"model", "prompt", "size", "quality", "background"} answers {"data": [{"b64_json", "mime_type"}]}
-//	GET    {provider}/speech-models   {"models": [{"id", "name", "voices"}]}
-//	POST   {provider}/speech          {"model", "text", "voice", "instructions", "format"} answers {"data": [{"b64_json", "mime_type"}]}
+//	GET    status                         {"services": {id: status}}
+//	POST   oauth/{service}/start          {"flow": "device"|"code", "login_id", ...}
+//	POST   oauth/{service}/complete       {"login_id", "code"} answers the status, or 202 {"pending": true}
+//	DELETE oauth/{service}                204, revoking the vendor session where the vendor allows it
+//	GET    {service}/models               {"models": [{"id", "name"}]}
+//	POST   {service}/chat                 the vendor's native request, the answer streamed back unchanged
+//	GET    {service}/image-models         {"models": [{"id", "name"}]}
+//	POST   {service}/images               {"model", "prompt", "size", "quality", "background"} answers {"data": [{"b64_json", "mime_type"}]}
+//	GET    {service}/speech-models        {"models": [{"id", "name", "voices"}]}
+//	POST   {service}/speech               {"model", "text", "voice", "instructions", "format"} answers {"data": [{"b64_json", "mime_type"}]}
+//	GET    admin/site                     the site document for Config.Admin users, secrets masked
+//	PUT    admin/site                     changes sign-in toggles, key pools and service settings, answers the document
+//	POST   admin/site/{service}/check     lists models with every enabled key and records their health
+//	GET    admin/site/{service}/models    ?use=chat|image|speech, the vendor's list through a site key
 //
-// A provider without images or speech answers the media routes with 404 not_supported. Images come from the Codex
-// and Sign in with ChatGPT plans and from OpenAI and Gemini keys, speech from OpenAI and Gemini keys. Gemini speech
-// arrives as PCM and is answered as WAV.
+// Every route that takes a {service} serves a login service with the user's sign-in and a key service with the site
+// pool. A service without images or speech answers the media routes with 404 not_supported. Images come from the
+// Codex and Sign in with ChatGPT plans and from OpenAI and Gemini keys, speech from OpenAI and Gemini keys. Gemini
+// speech arrives as PCM and is answered as WAV.
 package aiserver
 
 import (
 	"cmp"
 	"context"
+	"crypto/cipher"
 	"encoding/json"
 	"errors"
 	"log/slog"
@@ -41,15 +48,15 @@ import (
 	"time"
 )
 
-// Provider ids. Key providers take an API key, the others a subscription sign-in.
+// Service ids. Key services take API keys, login services a subscription sign-in.
 const (
-	OpenAI      = "openai"
-	Anthropic   = "anthropic"
-	Gemini      = "gemini"
-	Codex       = "codex"
-	Claude      = "claude"
-	Antigravity = "antigravity"
-	ChatGPT     = "chatgpt"
+	OpenAIPlatform    = "openai-platform"
+	AnthropicPlatform = "anthropic-claude-platform"
+	GoogleStudio      = "google-studio"
+	OpenAIOAuth       = "openai-oauth"
+	OpenAICodex       = "openai-codex"
+	ClaudeCode        = "anthropic-claude-code"
+	GoogleAntigravity = "google-antigravity"
 )
 
 const (
@@ -59,34 +66,54 @@ const (
 	upstreamTimeout = 5 * time.Minute
 )
 
-var keyVendors = map[string]vendor{OpenAI: openaiVendor{}, Anthropic: anthropicVendor{}, Gemini: geminiVendor{}}
+// keyServices are the key services in display order.
+var keyServices = []string{OpenAIPlatform, AnthropicPlatform, GoogleStudio}
 
-var oauthVendors = map[string]oauthVendor{Codex: codexVendor{}, Claude: claudeVendor{}, Antigravity: antigravityVendor{}, ChatGPT: chatgptVendor{}}
+var keyVendors = map[string]vendor{OpenAIPlatform: openaiVendor{}, AnthropicPlatform: anthropicVendor{}, GoogleStudio: geminiVendor{}}
+
+var oauthVendors = map[string]oauthVendor{OpenAICodex: codexVendor{}, ClaudeCode: claudeVendor{}, GoogleAntigravity: antigravityVendor{}, OpenAIOAuth: chatgptVendor{}}
 
 // Config wires a Handler into its host.
 type Config struct {
 	// Prefix is the path the handler serves, with a trailing slash, for example "/api/ai/".
 	Prefix string
-	// Providers lists the enabled provider ids in status order. New panics on an unknown id and leaves out
-	// antigravity when Antigravity has no client.
+	// Providers lists the offered login services in status order. New panics on an id that is not a login service
+	// and leaves out google-antigravity when Antigravity has no client.
 	Providers []string
 	// User names the signed-in user of a request. Its error is written as is, typically a 401.
 	User func(r *http.Request) (string, error)
-	// Store keeps the credentials.
+	// Store keeps the sign-ins.
 	Store Store
-	// Allowed reports whether the user may sign in to and use an enabled provider. Nil allows all of them. Status,
-	// sign-out and key removal ignore it, so a user can always see and remove a stored credential.
-	Allowed func(r *http.Request, user, provider string) (bool, error)
+	// Allowed reports whether the user may sign in to and use an offered login service. Nil allows all of them. It
+	// applies on top of the site's sign-in toggles. Status and sign-out ignore both, so a user can always see and
+	// remove a stored sign-in.
+	Allowed func(r *http.Request, user, service string) (bool, error)
+	// SiteStore keeps the site document with the sign-in toggles, key pools with sealed secrets and key health. Nil turns the
+	// site routes off and offers every enabled sign-in.
+	SiteStore SiteStore
+	// SiteSecret seals site key secrets at rest (AES-GCM, key from HKDF). Nil stores them as given.
+	SiteSecret []byte
+	// EnvKeys are read-only site keys by key service, typically aiserver.EnvKeys(os.Getenv). New panics on an id
+	// that is not a key service.
+	EnvKeys map[string][]string
+	// Admin reports whether the user may read and change the site document. Nil turns the admin routes off.
+	Admin func(r *http.Request, user string) (bool, error)
+	// SiteAllowed reports whether the user may use a key service's site keys. Nil allows every signed-in user.
+	SiteAllowed func(r *http.Request, user, service string) (bool, error)
+	// SiteUse is called once before each site request that makes something (not model lists), for example to count a
+	// daily limit. Its error is written as is.
+	SiteUse func(r *http.Request, user, service, use string) error
 	// BaseURLs overrides vendor origins by name: openai, anthropic, gemini, codex.issuer, codex.api, chatgpt.issuer,
-	// chatgpt.api, claude.auth, claude.api, google.auth, google.token, google.api, antigravity.api.
+	// chatgpt.api, claude.auth, claude.api, google.auth, google.token, google.api, antigravity.api. A key service's
+	// base_url setting wins over these.
 	BaseURLs map[string]string
 	// Originator names the app in the Codex originator header and, unless AgentName is set, in the Sign in with
 	// ChatGPT registration. The Codex CLI itself sends codex_cli_rs.
 	Originator string
 	// AgentName is the app name OpenAI shows when the first Sign in with ChatGPT registers the app.
 	AgentName string
-	// Antigravity is the OAuth client of the Antigravity sign-in. The package ships none: without both values the
-	// antigravity provider is not offered.
+	// Antigravity is the OAuth client of the Antigravity sign-in. The package ships none. Without both values the
+	// google-antigravity service is not offered.
 	Antigravity OAuthClient
 	// Client sends the vendor requests. Nil uses a client with a five minute timeout.
 	Client *http.Client
@@ -112,24 +139,35 @@ type Handler struct {
 	// claudeAdopted is the Claude Code version a rejection required, nil means claudeDefaultVersion.
 	claudeAdopted atomic.Pointer[string]
 	chatgpt       *chatgptState
+	site          *siteState
+	// seal opens and seals site key secrets, nil without Config.SiteSecret.
+	seal cipher.AEAD
 }
 
-// New returns a Handler for cfg. It panics when Prefix, User or Store is missing or a provider id is unknown.
+// New returns a Handler for cfg. It panics when Prefix, User or Store is missing or a service id is unknown.
 func New(cfg Config) *Handler {
 	if !strings.HasPrefix(cfg.Prefix, "/") || !strings.HasSuffix(cfg.Prefix, "/") || cfg.User == nil || cfg.Store == nil {
 		panic("aiserver: Config needs a Prefix with slashes on both ends, User and Store")
 	}
 	for _, p := range cfg.Providers {
-		if vendorOf(p) == nil {
-			panic("aiserver: unknown provider " + p)
+		if _, ok := oauthVendors[p]; !ok {
+			panic("aiserver: " + p + " is not a login service")
+		}
+	}
+	for s := range cfg.EnvKeys {
+		if _, ok := keyVendors[s]; !ok {
+			panic("aiserver: " + s + " is not a key service")
 		}
 	}
 	if cfg.Antigravity.ClientID == "" || cfg.Antigravity.ClientSecret == "" {
-		cfg.Providers = slices.DeleteFunc(slices.Clone(cfg.Providers), func(p string) bool { return p == Antigravity })
+		cfg.Providers = slices.DeleteFunc(slices.Clone(cfg.Providers), func(p string) bool { return p == GoogleAntigravity })
 	}
 	cfg.Originator = cmp.Or(cfg.Originator, "vue_ai_component")
 	cfg.AgentName = cmp.Or(cfg.AgentName, cfg.Originator)
-	h := &Handler{cfg: cfg, mux: http.NewServeMux(), client: cfg.Client, log: cfg.Log, logins: newLogins(), chatgpt: newChatGPTState()}
+	h := &Handler{cfg: cfg, mux: http.NewServeMux(), client: cfg.Client, log: cfg.Log, logins: newLogins(), chatgpt: newChatGPTState(), site: newSiteState()}
+	if len(cfg.SiteSecret) > 0 {
+		h.seal = sealer(cfg.SiteSecret)
+	}
 	if h.client == nil {
 		h.client = &http.Client{Timeout: upstreamTimeout}
 	}
@@ -148,17 +186,19 @@ func New(cfg Config) *Handler {
 		})
 	}
 	handle("GET status", h.status)
-	handle("PUT keys/{provider}", h.putKey)
-	handle("DELETE keys/{provider}", h.deleteKey)
-	handle("POST oauth/{provider}/start", h.oauthStart)
-	handle("POST oauth/{provider}/complete", h.oauthComplete)
-	handle("DELETE oauth/{provider}", h.oauthDisconnect)
-	handle("GET {provider}/models", h.models)
-	handle("POST {provider}/chat", h.chat)
-	handle("GET {provider}/image-models", h.imageModels)
-	handle("POST {provider}/images", h.images)
-	handle("GET {provider}/speech-models", h.speechModels)
-	handle("POST {provider}/speech", h.speech)
+	handle("POST oauth/{service}/start", h.oauthStart)
+	handle("POST oauth/{service}/complete", h.oauthComplete)
+	handle("DELETE oauth/{service}", h.oauthDisconnect)
+	handle("GET {service}/models", h.models)
+	handle("POST {service}/chat", h.chat)
+	handle("GET {service}/image-models", h.imageModels)
+	handle("POST {service}/images", h.images)
+	handle("GET {service}/speech-models", h.speechModels)
+	handle("POST {service}/speech", h.speech)
+	handle("GET admin/site", h.adminGet)
+	handle("PUT admin/site", h.adminPut)
+	handle("POST admin/site/{service}/check", h.adminCheck)
+	handle("GET admin/site/{service}/models", h.adminModels)
 	return h
 }
 
@@ -171,32 +211,43 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	h.mux.ServeHTTP(w, r)
 }
 
-func vendorOf(p string) vendor {
-	if v, ok := keyVendors[p]; ok {
-		return v
+var errLoginOff = &Error{Status: http.StatusForbidden, Code: "oauth_disabled", Message: "This sign-in is turned off here."}
+
+// login resolves the path's service among the offered login services. usable also asks the site's toggle and
+// Config.Allowed.
+func (h *Handler) login(r *http.Request, user string, usable bool) (string, oauthVendor, error) {
+	s := r.PathValue("service")
+	v, ok := oauthVendors[s]
+	if !ok || !slices.Contains(h.cfg.Providers, s) {
+		return "", nil, errNotFound("Unknown service.")
 	}
-	if v, ok := oauthVendors[p]; ok {
-		return v
+	if usable {
+		on, err := h.loginEnabled(r, user, s)
+		if err != nil {
+			return "", nil, err
+		}
+		if !on {
+			return "", nil, errLoginOff
+		}
 	}
-	return nil
+	return s, v, nil
 }
 
-// provider resolves the path's provider among the enabled ones; usable also asks Config.Allowed.
-func (h *Handler) provider(r *http.Request, user string, usable bool) (string, error) {
-	p := r.PathValue("provider")
-	if !slices.Contains(h.cfg.Providers, p) {
-		return "", errNotFound("Unknown provider.")
-	}
-	if usable && h.cfg.Allowed != nil {
-		ok, err := h.cfg.Allowed(r, user, p)
+// loginEnabled reports whether the site's toggle and Config.Allowed let the user use a login service.
+func (h *Handler) loginEnabled(r *http.Request, user, s string) (bool, error) {
+	if h.cfg.SiteStore != nil {
+		d, err := h.siteDoc(r.Context())
 		if err != nil {
-			return "", err
+			return false, err
 		}
-		if !ok {
-			return "", &Error{Status: http.StatusForbidden, Code: "oauth_disabled", Message: "This provider is turned off here."}
+		if !d.loginOn(s) {
+			return false, nil
 		}
 	}
-	return p, nil
+	if h.cfg.Allowed == nil {
+		return true, nil
+	}
+	return h.cfg.Allowed(r, user, s)
 }
 
 func (h *Handler) base(name, def string) string {
@@ -206,8 +257,16 @@ func (h *Handler) base(name, def string) string {
 	return def
 }
 
-// providerStatus is one provider's entry of GET status. key_match is the Store's Account.KeyMatch.
-type providerStatus struct {
+// keyBase is the origin of a key vendor request. The service's base_url setting wins over Config.BaseURLs and def.
+func (h *Handler) keyBase(c *Credential, name, def string) string {
+	if c.base != "" {
+		return c.base
+	}
+	return h.base(name, def)
+}
+
+// serviceStatus is one service's entry of GET status. key_match is the Store's Account.KeyMatch.
+type serviceStatus struct {
 	Kind      string     `json:"kind"`
 	Enabled   bool       `json:"enabled"`
 	Connected bool       `json:"connected"`
@@ -215,6 +274,15 @@ type providerStatus struct {
 	AccountID string     `json:"account_id,omitempty"`
 	ExpiresAt *time.Time `json:"expires_at,omitempty"`
 	KeyMatch  *bool      `json:"key_match,omitempty"`
+	Uses      *siteUses  `json:"uses,omitempty"`
+}
+
+// siteUses are the default models and voice of a key service's site settings.
+type siteUses struct {
+	Chat   string `json:"chat,omitempty"`
+	Image  string `json:"image,omitempty"`
+	Speech string `json:"speech,omitempty"`
+	Voice  string `json:"voice,omitempty"`
 }
 
 func (h *Handler) statusOf(r *http.Request, user string) (map[string]any, error) {
@@ -222,16 +290,17 @@ func (h *Handler) statusOf(r *http.Request, user string) (map[string]any, error)
 	if err != nil {
 		return nil, err
 	}
-	out := make(map[string]providerStatus, len(h.cfg.Providers))
-	for _, p := range h.cfg.Providers {
-		s := providerStatus{Kind: "key", Enabled: true}
-		if _, ok := oauthVendors[p]; ok {
-			s.Kind = "oauth"
+	var d *siteDoc
+	if h.cfg.SiteStore != nil {
+		if d, err = h.siteDoc(r.Context()); err != nil {
+			return nil, err
 		}
-		if h.cfg.Allowed != nil {
-			if s.Enabled, err = h.cfg.Allowed(r, user, p); err != nil {
-				return nil, err
-			}
+	}
+	out := make(map[string]serviceStatus, len(h.cfg.Providers)+len(keyServices))
+	for _, p := range h.cfg.Providers {
+		s := serviceStatus{Kind: "login"}
+		if s.Enabled, err = h.loginEnabled(r, user, p); err != nil {
+			return nil, err
 		}
 		if a, ok := accounts[p]; ok && a.Connected {
 			s.Connected, s.Email, s.AccountID, s.KeyMatch = true, a.Email, a.AccountID, a.KeyMatch
@@ -242,7 +311,26 @@ func (h *Handler) statusOf(r *http.Request, user string) (map[string]any, error)
 		}
 		out[p] = s
 	}
-	return map[string]any{"providers": out}, nil
+	if d == nil {
+		return map[string]any{"services": out}, nil
+	}
+	for _, svc := range keyServices {
+		pool := d.pool(svc, h.cfg.EnvKeys[svc])
+		if !slices.ContainsFunc(pool, func(k poolKey) bool { return k.enabled }) {
+			continue
+		}
+		s := serviceStatus{Kind: "site", Enabled: true}
+		if h.cfg.SiteAllowed != nil {
+			if s.Enabled, err = h.cfg.SiteAllowed(r, user, svc); err != nil {
+				return nil, err
+			}
+		}
+		s.Connected = s.Enabled && slices.ContainsFunc(pool, func(k poolKey) bool { return k.enabled && k.status.State != stateInvalid })
+		set := d.settings(svc)
+		s.Uses = &siteUses{Chat: set.Chat.Model, Image: set.Image.Model, Speech: set.Speech.Model, Voice: set.Speech.Voice}
+		out[svc] = s
+	}
+	return map[string]any{"services": out}, nil
 }
 
 func (h *Handler) status(w http.ResponseWriter, r *http.Request) error {

@@ -12,13 +12,13 @@ const refreshMargin = 2 * time.Minute
 // deadRefresh are the refresh error codes after which the stored sign-in is unusable.
 var deadRefresh = map[string]bool{"invalid_grant": true, "invalid_refresh_token": true, "token_expired": true, "refresh_token_expired": true, "refresh_token_invalidated": true, "refresh_token_reused": true}
 
-var errNotConnected = &Error{Status: http.StatusForbidden, Code: "not_connected", Message: "This provider is not connected."}
+var errNotConnected = &Error{Status: http.StatusForbidden, Code: "not_connected", Message: "This service is not connected."}
 
 func fresh(c *Credential) bool {
 	return !c.ExpiresAt.IsZero() && time.Until(c.ExpiresAt) > refreshMargin
 }
 
-// credential returns the user's usable credential for the provider, refreshing a sign-in whose access token is about
+// credential returns the user's usable sign-in to the login service, refreshing it when its access token is about
 // to expire. Refreshes of one credential are serialized because refresh tokens rotate; a refresh the vendor answers
 // with a dead-token code removes the credential.
 func (h *Handler) credential(r *http.Request, user, p string) (*Credential, error) {
@@ -33,13 +33,7 @@ func (h *Handler) credential(r *http.Request, user, p string) (*Credential, erro
 	if err != nil {
 		return nil, err
 	}
-	v, ok := oauthVendors[p]
-	if !ok {
-		if c.APIKey == "" {
-			return nil, errNotConnected
-		}
-		return c, nil
-	}
+	v := oauthVendors[p]
 	if c.Access == "" {
 		return nil, errNotConnected
 	}
@@ -67,7 +61,7 @@ func (h *Handler) credential(r *http.Request, user, p string) (*Credential, erro
 			}
 			return nil, &Error{Status: http.StatusForbidden, Code: "oauth_expired", Message: "The sign-in expired. Sign in again."}
 		}
-		h.log.Error("ai token refresh rejected", "provider", p, "status", ge.status, "code", ge.code, "message", ge.message)
+		h.log.Error("ai token refresh rejected", "service", p, "status", ge.status, "code", ge.code, "message", ge.message)
 		return nil, errUpstream("The token refresh failed (" + ge.code + ").")
 	}
 	if err != nil {

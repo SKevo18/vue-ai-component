@@ -1,7 +1,7 @@
 import { Fragment, Teleport, computed, createBlock, createCommentVNode, createElementBlock, createElementVNode, createSlots, createTextVNode, createVNode, defineComponent, h, inject, mergeModels, nextTick, normalizeClass, normalizeStyle, onBeforeUnmount, onMounted, openBlock, reactive, ref, render, renderList, renderSlot, resolveDynamicComponent, toDisplayString, toRaw, toValue, unref, useModel, vModelCheckbox, vModelDynamic, vModelText, watch, withCtx, withDirectives, withKeys, withModifiers } from "vue";
 import DOMPurify from "dompurify";
 import MarkdownIt from "markdown-it";
-import { AlertCircle, ArrowLeft, ArrowUp, AtSign, Ban, Check, CheckCheck, ChevronDown, ChevronLeft, ChevronRight, Circle, CircleCheck, CircleDot, CircleSlash, ClipboardPaste, Copy, Download, ExternalLink, Eye, EyeOff, File as File$1, FileDown, FileText, Folder, Globe, Hash, History, Image as Image$1, Link2, LogOut, Mail, NotebookText, Paperclip, Pencil, RotateCcw, Search, Settings, ShieldAlert, ShieldCheck, ShieldQuestion, Sparkles, Square, SquarePen, Trash2, TriangleAlert, User, X } from "@lucide/vue";
+import { AlertCircle, ArrowLeft, ArrowUp, AtSign, Ban, BookOpen, Braces, Check, CheckCheck, ChevronDown, ChevronLeft, ChevronRight, Circle, CircleCheck, CircleDot, CircleSlash, ClipboardPaste, Copy, Download, ExternalLink, Eye, EyeOff, File as File$1, FileDown, FileText, Folder, Globe, Hash, History, Image as Image$1, Link2, LogOut, Mail, NotebookText, Paperclip, Pencil, RefreshCw, RotateCcw, Search, Server, Settings, ShieldAlert, ShieldCheck, ShieldQuestion, Sparkles, Square, SquarePen, Trash2, TriangleAlert, User, Volume2, X } from "@lucide/vue";
 import { autoUpdate, computePosition, flip, offset, shift, size } from "@floating-ui/dom";
 // src/core/attachment-store.ts
 var STORE = "attachments";
@@ -1867,9 +1867,18 @@ function createCatalog(state, options, { servers, namespaces, skills, locale, co
 	};
 }
 // src/harness/connections.ts
+var RANK = {
+	subscription: 0,
+	key: 1,
+	site: 2
+};
+/** the usable connections, sign-ins first, then own keys, then the site's. The order within a kind stays. */
+function usableConnections(connections) {
+	return connections.filter((c) => c.enabled && c.connected).toSorted((a, b) => RANK[a.kind] - RANK[b.kind]);
+}
 function createConnections(state, backend, { t, init, setPreferences }) {
 	const connection = computed(() => {
-		const usable = state.connections.filter((c) => c.enabled && c.connected);
+		const usable = usableConnections(state.connections);
 		return usable.find((c) => c.id === state.preferences.connection) ?? usable[0] ?? null;
 	});
 	const model = computed(() => {
@@ -2215,7 +2224,7 @@ function createSelection(state, backend, kind, { t, init, setPreferences }) {
 	const supported = !!lister && !!(image ? backend.generateImage : backend.synthesizeSpeech);
 	const lists = () => image ? state.imageModels : state.speechModels;
 	const chosen = () => image ? [state.preferences.imageConnection, state.preferences.imageModels] : [state.preferences.speechConnection, state.preferences.speechModels];
-	const usable = computed(() => state.connections.filter((c) => c.enabled && c.connected));
+	const usable = computed(() => usableConnections(state.connections));
 	const pending = /* @__PURE__ */ new Map();
 	const connection = computed(() => {
 		const [id] = chosen();
@@ -2700,6 +2709,8 @@ var en = {
 	dropFiles: "Drop files to attach",
 	copy: "Copy",
 	copied: "Copied",
+	narrate: "Read aloud",
+	stopNarration: "Stop reading",
 	usageIn: "{input} in",
 	usageInCached: "{input} in ({cached} cached)",
 	usageOut: "{output} out",
@@ -2808,8 +2819,8 @@ var en = {
 	connections: {
 		subscriptions: "Subscriptions",
 		subscriptionsHint: "Sign in with a plan you already have.",
-		keys: "API keys",
-		keysHint: "Pay per use with your own key.",
+		keys: "Own API keys",
+		keysHint: "Pay per use with your own keys. They stay in this browser.",
 		site: "Provided by the app",
 		assistant: "Assistant",
 		provider: "Provider",
@@ -2831,20 +2842,76 @@ var en = {
 		pasteStep: "Sign in at {name}, then paste the code or the address it shows.",
 		pastePlaceholder: "Paste the code",
 		pasteFromClipboard: "Paste from clipboard",
-		keyPlaceholder: "Paste your API key",
 		save: "Save",
-		saving: "Checking the key",
-		removeKey: "Remove key",
 		getKey: "Get a key",
 		showKey: "Show key",
 		hideKey: "Hide key",
-		testKey: "Test key",
-		testing: "Testing key",
-		testSuccess: "Key works. Available models: {count}.",
 		usage: "View usage",
+		docs: "API docs",
+		siteAllowed: "Available",
+		siteDenied: "Not available to you",
 		clearBrowserKeys: "Clear all browser keys",
-		clearBrowserKeysConfirm: "Remove all API keys stored by this assistant in this browser? Server keys and signed-in accounts will not be changed.",
+		clearBrowserKeysConfirm: "Remove all API keys stored by this assistant in this browser? Site keys and signed-in accounts will not be changed.",
 		noConnections: "No AI provider is available."
+	},
+	keys: {
+		label: "Label",
+		labelPlaceholder: "Label (optional)",
+		secretPlaceholder: "Paste the API key",
+		add: "Add key",
+		adding: "Checking the key",
+		remove: "Remove key",
+		enabled: "Use this key",
+		none: "No keys yet.",
+		unused: "Not used yet",
+		ok: "Works",
+		invalid: "Invalid",
+		limited: "Limited, usable again {time}",
+		limitEnded: "Limit ended",
+		env: "Set on the server in {name}. It cannot be removed here.",
+		pending: "Not saved yet",
+		check: "Check keys",
+		checking: "Checking"
+	},
+	serviceSettings: {
+		title: "Request settings",
+		baseUrl: "Base URL",
+		baseUrlPlaceholder: "Vendor default",
+		chat: "Chat",
+		image: "Images",
+		speech: "Speech",
+		model: "Default model",
+		modelPlaceholder: "Not set",
+		models: "Allowed models",
+		modelsPlaceholder: "Any model",
+		modelsHint: "Model ids separated by commas. Empty allows the default model, or any model when none is set.",
+		voice: "Default voice",
+		json: "Edit as JSON",
+		jsonHint: "The body of a use is merged into each of its requests.",
+		jsonInvalid: "Invalid JSON: {message}",
+		saved: "Saved",
+		errors: {
+			url: "Enter an http or https address of at most 300 characters.",
+			object: "This must be a JSON object.",
+			string: "This must be text.",
+			list: "This must be a list of model ids.",
+			size: "The settings may take at most 64 KiB."
+		}
+	},
+	site: {
+		logins: "Sign-ins",
+		loginsHint: "The subscriptions users may sign in with.",
+		keys: "Site keys",
+		keysHint: "Shared keys for the requests of every allowed user.",
+		noSignIn: "{name} has no sign-in. Create a key in AI Studio and add it here.",
+		openStudio: "Open AI Studio",
+		save: "Save changes",
+		saving: "Saving",
+		unsaved: "Unsaved changes",
+		discard: "Discard",
+		saved: "Saved",
+		saveFirst: "Save the changes first",
+		fixErrors: "Fix the marked fields."
 	},
 	media: {
 		images: "Images",
@@ -2858,6 +2925,7 @@ var en = {
 		tools: "Tools from {name} are unavailable.",
 		storage: "Chats could not be stored: {message}",
 		rejectedKey: "The key was rejected: {message}",
+		playback: "Reading aloud failed: {message}",
 		auth: "Access denied",
 		rate_limit: "Too many requests",
 		network: "Connection failed",
@@ -2889,6 +2957,8 @@ var sk = {
 	dropFiles: "Pustite súbory, ktoré chcete priložiť",
 	copy: "Kopírovať",
 	copied: "Skopírované",
+	narrate: "Prečítať nahlas",
+	stopNarration: "Zastaviť čítanie",
 	usageIn: "{input} vstup",
 	usageInCached: "{input} vstup ({cached} z cache)",
 	usageOut: "{output} výstup",
@@ -2997,8 +3067,8 @@ var sk = {
 	connections: {
 		subscriptions: "Predplatné",
 		subscriptionsHint: "Prihláste sa predplatným, ktoré už máte.",
-		keys: "API kľúče",
-		keysHint: "Platíte podľa použitia vlastným kľúčom.",
+		keys: "Vlastné API kľúče",
+		keysHint: "Platíte podľa použitia vlastnými kľúčmi. Zostávajú v tomto prehliadači.",
 		site: "Poskytuje aplikácia",
 		assistant: "Asistent",
 		provider: "Poskytovateľ",
@@ -3020,20 +3090,76 @@ var sk = {
 		pasteStep: "Prihláste sa v {name} a potom sem vložte kód alebo adresu, ktorú uvidíte.",
 		pastePlaceholder: "Vložte kód",
 		pasteFromClipboard: "Vložiť zo schránky",
-		keyPlaceholder: "Vložte svoj API kľúč",
 		save: "Uložiť",
-		saving: "Overuje sa kľúč",
-		removeKey: "Odstrániť kľúč",
 		getKey: "Získať kľúč",
 		showKey: "Zobraziť kľúč",
 		hideKey: "Skryť kľúč",
-		testKey: "Otestovať kľúč",
-		testing: "Testuje sa kľúč",
-		testSuccess: "Kľúč funguje. Dostupné modely: {count}.",
 		usage: "Zobraziť spotrebu",
+		docs: "Dokumentácia API",
+		siteAllowed: "Dostupné",
+		siteDenied: "Pre vás nie je dostupné",
 		clearBrowserKeys: "Vymazať všetky kľúče v prehliadači",
-		clearBrowserKeysConfirm: "Odstrániť všetky API kľúče uložené týmto asistentom v tomto prehliadači? Kľúče na serveri ani prihlásené účty sa nezmenia.",
+		clearBrowserKeysConfirm: "Odstrániť všetky API kľúče uložené týmto asistentom v tomto prehliadači? Kľúče stránky ani prihlásené účty sa nezmenia.",
 		noConnections: "Nie je dostupný žiadny poskytovateľ AI."
+	},
+	keys: {
+		label: "Názov",
+		labelPlaceholder: "Názov (nepovinný)",
+		secretPlaceholder: "Vložte API kľúč",
+		add: "Pridať kľúč",
+		adding: "Overuje sa kľúč",
+		remove: "Odstrániť kľúč",
+		enabled: "Používať tento kľúč",
+		none: "Zatiaľ žiadne kľúče.",
+		unused: "Zatiaľ nepoužitý",
+		ok: "Funguje",
+		invalid: "Neplatný",
+		limited: "Obmedzený, znova použiteľný {time}",
+		limitEnded: "Obmedzenie skončilo",
+		env: "Nastavený na serveri v premennej {name}. Tu sa nedá odstrániť.",
+		pending: "Zatiaľ neuložený",
+		check: "Overiť kľúče",
+		checking: "Overuje sa"
+	},
+	serviceSettings: {
+		title: "Nastavenia požiadaviek",
+		baseUrl: "Základná URL",
+		baseUrlPlaceholder: "Predvolená adresa poskytovateľa",
+		chat: "Chat",
+		image: "Obrázky",
+		speech: "Reč",
+		model: "Predvolený model",
+		modelPlaceholder: "Nenastavený",
+		models: "Povolené modely",
+		modelsPlaceholder: "Akýkoľvek model",
+		modelsHint: "ID modelov oddelené čiarkou. Prázdne povolí predvolený model, a keď nie je nastavený, akýkoľvek model.",
+		voice: "Predvolený hlas",
+		json: "Upraviť ako JSON",
+		jsonHint: "Telo použitia sa pridá do každej jeho požiadavky.",
+		jsonInvalid: "Neplatný JSON: {message}",
+		saved: "Uložené",
+		errors: {
+			url: "Zadajte adresu http alebo https s najviac 300 znakmi.",
+			object: "Musí to byť objekt JSON.",
+			string: "Musí to byť text.",
+			list: "Musí to byť zoznam ID modelov.",
+			size: "Nastavenia môžu mať najviac 64 KiB."
+		}
+	},
+	site: {
+		logins: "Prihlásenia",
+		loginsHint: "Predplatné, ktorými sa používatelia môžu prihlásiť.",
+		keys: "Kľúče stránky",
+		keysHint: "Spoločné kľúče pre požiadavky všetkých oprávnených používateľov.",
+		noSignIn: "{name} nemá prihlásenie. Vytvorte kľúč v AI Studiu a pridajte ho sem.",
+		openStudio: "Otvoriť AI Studio",
+		save: "Uložiť zmeny",
+		saving: "Ukladá sa",
+		unsaved: "Neuložené zmeny",
+		discard: "Zahodiť",
+		saved: "Uložené",
+		saveFirst: "Najprv uložte zmeny",
+		fixErrors: "Opravte označené polia."
 	},
 	media: {
 		images: "Obrázky",
@@ -3047,6 +3173,7 @@ var sk = {
 		tools: "Nástroje zo služby {name} nie sú dostupné.",
 		storage: "Chaty sa nepodarilo uložiť: {message}",
 		rejectedKey: "Kľúč bol odmietnutý: {message}",
+		playback: "Čítanie nahlas zlyhalo: {message}",
 		auth: "Prístup zamietnutý",
 		rate_limit: "Príliš veľa požiadaviek",
 		network: "Spojenie zlyhalo",
@@ -3075,7 +3202,7 @@ function createTranslator(locale, overrides = {}) {
 		let value = table.value;
 		for (const part of key.split(".")) value = value && typeof value === "object" ? value[part] : void 0;
 		const text = typeof value === "string" ? value : key;
-		return params ? text.replace(/\{(\w+)\}/g, (m, name) => params[name] !== void 0 ? String(params[name]) : m) : text;
+		return params ? text.replaceAll(/\{(\w+)\}/g, (m, name) => params[name] !== void 0 ? String(params[name]) : m) : text;
 	};
 	return {
 		t,
@@ -4123,6 +4250,38 @@ var DEFAULT_PREFERENCES = {
 	speechModels: {},
 	speechVoices: {}
 };
+/** the connection ids before the service ids, and the services they became */
+var OLD_IDS = {
+	chatgpt: "openai-oauth",
+	codex: "openai-codex",
+	claude: "anthropic-claude-code",
+	antigravity: "google-antigravity",
+	openai: "openai-platform",
+	anthropic: "anthropic-claude-platform",
+	gemini: "google-studio"
+};
+/** the version of the stored connection ids, absent before the service ids */
+var IDS_VERSION = 2;
+var renamed = (id) => typeof id === "string" && Object.hasOwn(OLD_IDS, id) ? OLD_IDS[id] : id;
+/** stored preferences with the old connection ids replaced by the service ids */
+function remapIds(stored) {
+	const out = { ...stored };
+	for (const field of [
+		"connection",
+		"imageConnection",
+		"speechConnection"
+	]) if (field in out) out[field] = renamed(out[field]);
+	for (const field of [
+		"models",
+		"imageModels",
+		"speechModels",
+		"speechVoices"
+	]) {
+		const map = out[field];
+		if (map && typeof map === "object") out[field] = Object.fromEntries(Object.entries(map).map(([id, value]) => [renamed(id), value]));
+	}
+	return out;
+}
 /** one JSON value under `<prefix>preferences` */
 function createLocalPreferencesStore(options = {}) {
 	const key = `${options.prefix ?? "ai:"}preferences`;
@@ -4132,14 +4291,27 @@ function createLocalPreferencesStore(options = {}) {
 			try {
 				const raw = storage()?.getItem(key);
 				const parsed = raw ? JSON.parse(raw) : null;
-				return parsed && typeof parsed === "object" ? parsed : {};
+				if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) return {};
+				const { ids, ...rest } = parsed;
+				if (ids === IDS_VERSION) return rest;
+				const remapped = remapIds(rest);
+				try {
+					storage()?.setItem(key, JSON.stringify({
+						...remapped,
+						ids: IDS_VERSION
+					}));
+				} catch {}
+				return remapped;
 			} catch {
 				return {};
 			}
 		},
 		async save(preferences) {
 			try {
-				storage()?.setItem(key, JSON.stringify(preferences));
+				storage()?.setItem(key, JSON.stringify({
+					...preferences,
+					ids: IDS_VERSION
+				}));
 			} catch {}
 		}
 	};
@@ -4664,190 +4836,657 @@ function createAi(options) {
 	};
 	return ai;
 }
-// src/backend/browser-keys.ts
-var VENDORS = {
-	openai: {
-		name: "OpenAI",
+// src/backend/types.ts
+function hasKeyPools(backend) {
+	return !!(backend.pools && backend.addKey && backend.updateKey && backend.removeKey && backend.saveSettings && backend.checkKeys);
+}
+// src/backend/services.ts
+var SERVICES = [
+	{
+		id: "openai-platform",
+		kind: "key",
+		name: "OpenAI Platform",
 		dialect: "responses",
 		keysUrl: "https://platform.openai.com/api-keys",
+		docsUrl: "https://platform.openai.com/docs/api-reference",
 		usageUrl: "https://platform.openai.com/usage"
 	},
-	anthropic: {
-		name: "Anthropic",
+	{
+		id: "anthropic-claude-platform",
+		kind: "key",
+		name: "Claude Platform",
 		dialect: "messages",
-		keysUrl: "https://console.anthropic.com/settings/keys",
-		usageUrl: "https://console.anthropic.com/settings/usage"
+		keysUrl: "https://platform.claude.com/settings/keys",
+		docsUrl: "https://docs.claude.com/en/api/overview",
+		usageUrl: "https://platform.claude.com/usage"
 	},
-	gemini: {
-		name: "Gemini",
+	{
+		id: "google-studio",
+		kind: "key",
+		name: "Google AI Studio",
 		dialect: "generate",
 		keysUrl: "https://aistudio.google.com/apikey",
+		docsUrl: "https://ai.google.dev/gemini-api/docs",
 		usageUrl: "https://aistudio.google.com/usage"
+	},
+	{
+		id: "openai-oauth",
+		kind: "login",
+		name: "ChatGPT",
+		dialect: "responses"
+	},
+	{
+		id: "openai-codex",
+		kind: "login",
+		name: "ChatGPT (Codex)",
+		dialect: "responses"
+	},
+	{
+		id: "anthropic-claude-code",
+		kind: "login",
+		name: "Claude Code",
+		dialect: "messages"
+	},
+	{
+		id: "google-antigravity",
+		kind: "login",
+		name: "Google Antigravity",
+		dialect: "generate"
 	}
+];
+var KEY_SERVICES = SERVICES.filter((s) => s.kind === "key").map((s) => s.id);
+var LOGIN_SERVICES = SERVICES.filter((s) => s.kind === "login").map((s) => s.id);
+var SERVICE_INFO = Object.fromEntries(SERVICES.map((s) => [s.id, s]));
+function service(id) {
+	return Object.hasOwn(SERVICE_INFO, id) ? SERVICE_INFO[id] : void 0;
+}
+var SERVICE_USES = [
+	"chat",
+	"image",
+	"speech"
+];
+var isObject$1 = (v) => !!v && typeof v === "object" && !Array.isArray(v);
+var UNSAFE_KEYS = /* @__PURE__ */ new Set([
+	"__proto__",
+	"constructor",
+	"prototype"
+]);
+/** a copy of `base` with `patch` merged in. Nested objects merge and any other value replaces. */
+function deepMerge(base, patch) {
+	if (!patch) return base;
+	const out = { ...base };
+	for (const [k, v] of Object.entries(patch)) {
+		if (UNSAFE_KEYS.has(k)) continue;
+		const current = Object.hasOwn(out, k) ? out[k] : void 0;
+		out[k] = isObject$1(current) && isObject$1(v) ? deepMerge(current, v) : v;
+	}
+	return out;
+}
+/**
+* the problems of a settings document by field path (`base_url`, `chat.body`, ...), empty when it is valid. The paths
+* match the server's 422 fields under `services.<id>.settings.`.
+*/
+function settingsErrors(value) {
+	const errors = {};
+	if (!isObject$1(value)) return { "": "object" };
+	const base = value.base_url;
+	if (base !== void 0 && base !== "") {
+		let ok = typeof base === "string" && base.length <= 300;
+		if (ok) try {
+			const url = new URL(base);
+			ok = url.protocol === "https:" || url.protocol === "http:";
+		} catch {
+			ok = false;
+		}
+		if (!ok) errors.base_url = "url";
+	}
+	for (const use of SERVICE_USES) {
+		const u = value[use];
+		if (u === void 0) continue;
+		if (!isObject$1(u)) {
+			errors[use] = "object";
+			continue;
+		}
+		for (const field of ["model", "voice"]) if (u[field] !== void 0 && typeof u[field] !== "string") errors[`${use}.${field}`] = "string";
+		if (u.models !== void 0 && !(Array.isArray(u.models) && u.models.every((m) => typeof m === "string"))) errors[`${use}.models`] = "list";
+		if (u.body !== void 0 && !isObject$1(u.body)) errors[`${use}.body`] = "object";
+	}
+	if (new TextEncoder().encode(JSON.stringify(value)).length > 65536) errors[""] = "size";
+	return errors;
+}
+/** whether a request may use the key now. Disabled, invalid and still limited keys are skipped. */
+function usableKey(key, now) {
+	if (!key.enabled || key.status.state === "invalid") return false;
+	return !(key.status.state === "limited" && key.status.until && Date.parse(key.status.until) > now);
+}
+var LIMIT_MS = 6e5;
+var INVALID_400 = /API_KEY_INVALID|API key not valid|API key expired/i;
+/** the code and message of a vendor error body in the shapes the vendors use */
+function vendorError(body) {
+	let parsed;
+	try {
+		parsed = JSON.parse(body);
+	} catch {
+		return body.trim() ? { reason: body.trim().slice(0, 300) } : {};
+	}
+	const error = isObject$1(parsed) ? parsed.error : void 0;
+	if (typeof error === "string") return {
+		code: error,
+		reason: isObject$1(parsed) && typeof parsed.message === "string" ? parsed.message.slice(0, 300) : void 0
+	};
+	if (!isObject$1(error)) return {};
+	return {
+		code: [
+			(Array.isArray(error.details) ? error.details : []).find((d) => isObject$1(d) && typeof d.reason === "string")?.reason,
+			error.code,
+			error.type,
+			error.status
+		].find((c) => typeof c === "string" && c),
+		reason: typeof error.message === "string" ? error.message.slice(0, 300) : void 0
+	};
+}
+/** the end of a 429 limit from Retry-After in seconds or as an HTTP date, else ten minutes */
+function limitUntil(headers, now) {
+	const value = headers.get("retry-after")?.trim();
+	if (value) {
+		if (/^\d+$/.test(value)) return now + Number(value) * 1e3;
+		const date = Date.parse(value);
+		if (!Number.isNaN(date)) return date;
+	}
+	return now + LIMIT_MS;
+}
+/** applies the key health table to a vendor answer. `body` is read only for answers that need it. */
+function judge(status, headers, body, now) {
+	const at = new Date(now).toISOString();
+	if (status >= 200 && status < 300) return {
+		kind: "ok",
+		status: {
+			state: "ok",
+			at
+		}
+	};
+	const error = vendorError(body);
+	const quota = error.code === "insufficient_quota";
+	if (status === 401 || status === 402 || status === 403 || status === 400 && INVALID_400.test(body)) return {
+		kind: "invalid",
+		status: {
+			state: "invalid",
+			...error,
+			at
+		}
+	};
+	if (status === 429 || quota) return {
+		kind: "limited",
+		status: {
+			state: "limited",
+			...error,
+			at,
+			until: new Date(limitUntil(headers, now)).toISOString()
+		}
+	};
+	if (status >= 500) return { kind: "next" };
+	return { kind: "answer" };
+}
+// src/backend/browser-keys.ts
+var ORIGINS = {
+	"openai-platform": "https://api.openai.com",
+	"anthropic-claude-platform": "https://api.anthropic.com",
+	"google-studio": "https://generativelanguage.googleapis.com"
+};
+/** the browser keys of the old single-key storage, `<prefix>key:<provider>`, and the pools they move to */
+var OLD_KEYS = [
+	["openai", "openai-platform"],
+	["anthropic", "anthropic-claude-platform"],
+	["gemini", "google-studio"]
+];
+var MODEL_PATHS = {
+	"openai-platform": "/v1/models",
+	"anthropic-claude-platform": "/v1/models?limit=1000",
+	"google-studio": "/v1beta/models?pageSize=1000"
 };
 var OPENAI_SKIP = /image|realtime|audio|tts|transcribe|search|instruct|embedding|moderation|dall-e|whisper/;
-var BASES = {
-	openai: "https://api.openai.com",
-	anthropic: "https://api.anthropic.com",
-	gemini: "https://generativelanguage.googleapis.com"
-};
 function mask(key) {
 	return key.length > 12 ? `${key.slice(0, 3)}...${key.slice(-4)}` : "...";
 }
-function headers(p, key) {
-	if (p === "openai") return { Authorization: `Bearer ${key}` };
-	if (p === "anthropic") return {
+function newId() {
+	return Array.from(crypto.getRandomValues(/* @__PURE__ */ new Uint8Array(8)), (b) => b.toString(16).padStart(2, "0")).join("");
+}
+function headers(s, key) {
+	if (s === "openai-platform") return { Authorization: `Bearer ${key}` };
+	if (s === "anthropic-claude-platform") return {
 		"x-api-key": key,
 		"anthropic-version": "2023-06-01",
 		"anthropic-dangerous-direct-browser-access": "true"
 	};
 	return { "x-goog-api-key": key };
 }
-function missingKey(p) {
-	return new AiError("auth", `No ${VENDORS[p].name} key is saved`);
-}
-async function listModels(api, p, key, kind, signal) {
-	if (!key) throw missingKey(p);
-	const get = async (path) => await (await send(() => api.fetch(api.base(p) + path, {
-		headers: headers(p, key),
-		signal
-	}), signal)).json();
-	if (p === "openai") {
-		const all = (await get("/v1/models")).data ?? [];
-		if (kind === "speech") return openaiSpeechModels(all);
-		const wanted = kind === "image" ? (id) => /^gpt-image/.test(id) : (id) => /^(gpt-|chatgpt-|o\d)/.test(id) && !OPENAI_SKIP.test(id);
-		return all.filter((m) => wanted(m.id)).sort((a, b) => (b.created ?? 0) - (a.created ?? 0)).map((m) => ({ id: m.id }));
+var generateContent = (model) => `/v1beta/models/${encodeURIComponent(model)}:generateContent`;
+/** the models of one use from a vendor's model list */
+function parseModels(s, use, answer) {
+	if (s === "openai-platform") {
+		const all = answer.data ?? [];
+		if (use === "speech") return openaiSpeechModels(all);
+		const wanted = use === "image" ? (id) => /^gpt-image/.test(id) : (id) => /^(gpt-|chatgpt-|o\d)/.test(id) && !OPENAI_SKIP.test(id);
+		return all.filter((m) => wanted(m.id)).toSorted((a, b) => (b.created ?? 0) - (a.created ?? 0)).map((m) => ({ id: m.id }));
 	}
-	if (p === "anthropic") {
-		if (kind !== "chat") return [];
-		return ((await get("/v1/models?limit=1000")).data ?? []).map((m) => ({
-			id: m.id,
-			name: m.display_name
-		}));
-	}
-	return ((await get("/v1beta/models?pageSize=1000")).models ?? []).filter((m) => m.supportedGenerationMethods?.includes("generateContent") && /gemini/.test(m.name)).map((m) => ({
+	if (s === "anthropic-claude-platform") return (answer.data ?? []).map((m) => ({
+		id: m.id,
+		name: m.display_name
+	}));
+	return (answer.models ?? []).filter((m) => m.supportedGenerationMethods?.includes("generateContent") && /gemini/.test(m.name)).map((m) => ({
 		id: m.name.replace(/^models\//, ""),
 		name: m.displayName,
-		...kind === "speech" && { voices: GEMINI_VOICES }
-	})).filter((m) => geminiKind(m.id) === kind).sort((a, b) => b.id.localeCompare(a.id));
+		...use === "speech" && { voices: GEMINI_VOICES }
+	})).filter((m) => geminiKind(m.id) === use).toSorted((a, b) => b.id.localeCompare(a.id));
 }
-async function post(api, p, key, path, body, signal) {
-	if (!key) throw missingKey(p);
-	return send(() => api.fetch(api.base(p) + path, {
+/** the list with the settings' default model first, and for speech the default voice first */
+function withDefaults(models, settings, use) {
+	const chosen = settings[use]?.model;
+	const voice = use === "speech" ? settings.speech?.voice : void 0;
+	let out = models;
+	if (chosen) out = [models.find((m) => m.id === chosen) ?? { id: chosen }, ...models.filter((m) => m.id !== chosen)];
+	if (voice) out = out.map((m) => ({
+		...m,
+		voices: [voice, ...(m.voices ?? []).filter((v) => v !== voice)]
+	}));
+	return out;
+}
+/** throws the vendor error of a failed answer */
+async function ok(res) {
+	if (res.ok) return res;
+	throw toAiError(res.status, await res.text().catch(() => ""));
+}
+var emptyPool = () => ({
+	keys: [],
+	settings: {}
+});
+function masked(pool) {
+	return {
+		keys: (pool?.keys ?? []).map((k) => ({
+			id: k.id,
+			label: k.label,
+			hint: mask(k.key),
+			enabled: k.enabled,
+			status: k.status
+		})),
+		settings: pool?.settings ?? {}
+	};
+}
+/** a parsed storage value with every malformed entry dropped */
+function parseStored(raw) {
+	let parsed;
+	try {
+		parsed = raw ? JSON.parse(raw) : null;
+	} catch {
+		return {};
+	}
+	const out = {};
+	if (!parsed || typeof parsed !== "object") return out;
+	for (const s of KEY_SERVICES) {
+		const pool = Object.hasOwn(parsed, s) ? Reflect.get(parsed, s) : void 0;
+		if (!pool || typeof pool !== "object") continue;
+		out[s] = {
+			keys: (Array.isArray(pool.keys) ? pool.keys.filter((k) => !!k && typeof k.id === "string" && typeof k.key === "string") : []).map((k) => ({
+				id: k.id,
+				label: typeof k.label === "string" ? k.label : "",
+				key: k.key,
+				enabled: k.enabled !== false,
+				status: k.status?.state ? k.status : { state: "" }
+			})),
+			settings: pool.settings && typeof pool.settings === "object" ? pool.settings : {}
+		};
+	}
+	return out;
+}
+function poolStore(prefix, storage) {
+	const docKey = `${prefix}services`;
+	let migrated = false;
+	/** moves the keys of the old storage into the pools, once */
+	function migrate(store) {
+		const found = OLD_KEYS.flatMap(([old, s]) => {
+			const key = store.getItem(`${prefix}key:${old}`)?.trim();
+			return key ? [{
+				old,
+				s,
+				key
+			}] : [];
+		});
+		if (found.length) {
+			const doc = parseStored(store.getItem(docKey));
+			for (const { s, key } of found) {
+				const pool = doc[s] ??= emptyPool();
+				if (!pool.keys.some((k) => k.key === key)) pool.keys.push({
+					id: newId(),
+					label: "",
+					key,
+					enabled: true,
+					status: { state: "" }
+				});
+			}
+			store.setItem(docKey, JSON.stringify(doc));
+			for (const { old } of found) store.removeItem(`${prefix}key:${old}`);
+		}
+		migrated = true;
+	}
+	function load() {
+		try {
+			const store = storage();
+			if (!store) return {};
+			if (!migrated) migrate(store);
+			return parseStored(store.getItem(docKey));
+		} catch {
+			return {};
+		}
+	}
+	function update(change) {
+		const doc = load();
+		change(doc);
+		try {
+			storage()?.setItem(docKey, JSON.stringify(doc));
+		} catch {
+			throw new AiError("unknown", "This browser cannot store the keys.");
+		}
+	}
+	return {
+		load,
+		update,
+		record(s, health) {
+			if (!health.size) return;
+			try {
+				update((doc) => {
+					for (const k of doc[s]?.keys ?? []) k.status = health.get(k.id) ?? k.status;
+				});
+			} catch {}
+		},
+		clear() {
+			const doc = load();
+			for (const s of KEY_SERVICES) {
+				const pool = doc[s];
+				if (pool && Object.keys(pool.settings).length) pool.keys = [];
+				else delete doc[s];
+			}
+			try {
+				if (Object.keys(doc).length) storage()?.setItem(docKey, JSON.stringify(doc));
+				else storage()?.removeItem(docKey);
+				for (const [old] of OLD_KEYS) storage()?.removeItem(`${prefix}key:${old}`);
+			} catch {
+				throw new AiError("unknown", "This browser cannot remove the keys.");
+			}
+		}
+	};
+}
+var origin = (s, settings) => (settings.base_url || ORIGINS[s]).replace(/\/+$/, "");
+function unusable(s, pool, now) {
+	const name = SERVICE_INFO[s].name;
+	const untils = pool.keys.flatMap((k) => {
+		const until = k.enabled && k.status.state === "limited" && k.status.until ? Date.parse(k.status.until) : 0;
+		return until > now ? [until] : [];
+	});
+	if (untils.length) return new AiError("rate_limit", `Every ${name} key is limited until ${new Date(Math.min(...untils)).toLocaleTimeString()}.`, 429, "keys_limited");
+	return new AiError("auth", `No usable ${name} key is saved.`, 503, "no_keys");
+}
+/**
+* runs a request with the usable keys of the service in round-robin order. It goes on to the next key on the answers
+* of the health table and returns the first answer that is not one of them, else the last vendor answer.
+*/
+async function balance(ctx, s, run, signal) {
+	const pool = ctx.store.load()[s] ?? emptyPool();
+	const now = Date.now();
+	const usable = pool.keys.filter((k) => usableKey(k, now));
+	if (!usable.length) throw unusable(s, pool, now);
+	const start = (ctx.counters.get(s) ?? 0) % usable.length;
+	ctx.counters.set(s, start + 1);
+	const base = origin(s, pool.settings);
+	const health = /* @__PURE__ */ new Map();
+	let last = null;
+	let failure = null;
+	try {
+		for (const key of [...usable.slice(start), ...usable.slice(0, start)]) {
+			let res;
+			try {
+				res = await run(key.key, base, pool.settings);
+			} catch (e) {
+				if (e?.name === "AbortError" || signal?.aborted) throw new AiError("aborted", "aborted");
+				failure = e;
+				continue;
+			}
+			if (res.ok) {
+				health.set(key.id, {
+					state: "ok",
+					at: (/* @__PURE__ */ new Date()).toISOString()
+				});
+				return res;
+			}
+			const body = await res.text().catch(() => "");
+			const verdict = judge(res.status, res.headers, body, Date.now());
+			const copy = new Response(body, {
+				status: res.status,
+				statusText: res.statusText,
+				headers: res.headers
+			});
+			if (verdict.kind === "answer") return copy;
+			if (verdict.kind === "invalid" || verdict.kind === "limited") health.set(key.id, verdict.status);
+			last = copy;
+		}
+	} finally {
+		ctx.store.record(s, health);
+	}
+	if (last) return last;
+	throw new AiError("network", failure?.message || "network error");
+}
+var fetchModels = (ctx, s, key, base, signal) => ctx.fetch(base + MODEL_PATHS[s], {
+	headers: headers(s, key),
+	signal
+});
+/** a JSON post with the key of each attempt */
+function post(ctx, s, path, body, signal) {
+	return (key, base) => ctx.fetch(base + path, {
 		method: "POST",
 		headers: {
-			...headers(p, key),
+			...headers(s, key),
 			"Content-Type": "application/json"
 		},
 		body: JSON.stringify(body),
 		signal
-	}), signal);
+	});
 }
-var generateContent = (model) => `/v1beta/models/${encodeURIComponent(model)}:generateContent`;
-async function generateImage(api, p, key, request, signal) {
-	if (p === "openai") return openaiImage(await (await post(api, p, key, "/v1/images/generations", openaiImageBody(request), signal)).json());
-	if (p === "gemini") return geminiInline(await (await post(api, p, key, generateContent(request.model), geminiImageBody(request), signal)).json(), "image");
-	throw new AiError("bad_request", `${VENDORS[p].name} cannot generate images`);
+async function listModels(ctx, s, use, signal) {
+	if (s === "anthropic-claude-platform" && use !== "chat") return [];
+	return withDefaults(parseModels(s, use, await (await ok(await balance(ctx, s, (key, base) => fetchModels(ctx, s, key, base, signal), signal))).json()), ctx.store.load()[s]?.settings ?? {}, use);
 }
-async function synthesizeSpeech(api, p, key, request, signal) {
-	if (p === "openai") return {
-		data: await base64(await (await post(api, p, key, "/v1/audio/speech", openaiSpeechBody(request), signal)).blob()),
-		mimeType: audioType(request.format)
+async function generateImage(ctx, s, request, signal) {
+	if (s === "anthropic-claude-platform") throw new AiError("bad_request", `${SERVICE_INFO[s].name} cannot generate images`);
+	const use = ctx.store.load()[s]?.settings.image;
+	const req = {
+		...request,
+		model: request.model || use?.model || ""
 	};
-	if (p === "gemini") return playableAudio(geminiInline(await (await post(api, p, key, generateContent(request.model), geminiSpeechBody(request), signal)).json(), "audio"));
-	throw new AiError("bad_request", `${VENDORS[p].name} cannot synthesize speech`);
+	if (!req.model) throw new AiError("bad_request", "No image model is chosen.");
+	if (s === "openai-platform") return openaiImage(await (await ok(await balance(ctx, s, post(ctx, s, "/v1/images/generations", deepMerge(openaiImageBody(req), use?.body), signal), signal))).json());
+	return geminiInline(await (await ok(await balance(ctx, s, post(ctx, s, generateContent(req.model), deepMerge(geminiImageBody(req), use?.body), signal), signal))).json(), "image");
 }
-function createBrowserKeys(options = {}) {
-	const prefix = options.prefix ?? "ai:";
-	const storage = () => options.storage ?? globalThis.localStorage;
-	const providers = options.providers ?? [
-		"openai",
-		"anthropic",
-		"gemini"
-	];
-	const doFetch = options.fetch ?? ((input, init) => fetch(input, init));
-	const base = (p) => options.baseUrls?.[p] ?? BASES[p];
-	const api = {
-		fetch: doFetch,
-		base
+async function synthesizeSpeech(ctx, s, request, signal) {
+	if (s === "anthropic-claude-platform") throw new AiError("bad_request", `${SERVICE_INFO[s].name} cannot synthesize speech`);
+	const use = ctx.store.load()[s]?.settings.speech;
+	const voice = request.voice || use?.voice;
+	const req = {
+		...request,
+		model: request.model || use?.model || "",
+		...voice && { voice }
 	};
-	function provider(id) {
-		const p = providers.find((x) => x === id);
-		if (!p) throw new AiError("bad_request", `Unknown key provider ${id}`);
-		return p;
+	if (!req.model) throw new AiError("bad_request", "No speech model is chosen.");
+	if (s === "openai-platform") return {
+		data: await base64(await (await ok(await balance(ctx, s, post(ctx, s, "/v1/audio/speech", deepMerge(openaiSpeechBody(req), use?.body), signal), signal))).blob()),
+		mimeType: audioType(req.format)
+	};
+	return playableAudio(geminiInline(await (await ok(await balance(ctx, s, post(ctx, s, generateContent(req.model), deepMerge(geminiSpeechBody(req), use?.body), signal), signal))).json(), "audio"));
+}
+/** the chat request of one attempt. Settings fill a missing model and their body wins over the app's. */
+function chatAttempt(ctx, s, model, body, signal) {
+	return (key, base, settings) => {
+		const chosen = model || settings.chat?.model || "";
+		const payload = deepMerge(chosen ? {
+			...body,
+			model: chosen
+		} : body, settings.chat?.body);
+		const init = (data) => ({
+			method: "POST",
+			headers: {
+				...headers(s, key),
+				"Content-Type": "application/json",
+				Accept: "text/event-stream"
+			},
+			body: JSON.stringify(data),
+			signal
+		});
+		if (s === "openai-platform") return ctx.fetch(`${base}/v1/responses`, init(payload));
+		if (s === "anthropic-claude-platform") return ctx.fetch(`${base}/v1/messages`, init(payload));
+		const { model: geminiModel, ...rest } = payload;
+		return ctx.fetch(`${base}/v1beta/models/${encodeURIComponent(String(geminiModel ?? ""))}:streamGenerateContent?alt=sse`, init(rest));
+	};
+}
+/** a new key, stored when the vendor lists models with it or answers with a limit */
+async function addKey(ctx, s, secret, label) {
+	const key = secret.trim();
+	if (!key) throw new AiError("bad_request", "The key is empty.");
+	let res;
+	try {
+		res = await fetchModels(ctx, s, key, origin(s, ctx.store.load()[s]?.settings ?? {}));
+	} catch (e) {
+		throw new AiError("network", e?.message || "network error");
 	}
-	function read(id) {
-		try {
-			return storage()?.getItem(`${prefix}key:${id}`) ?? "";
-		} catch {
-			return "";
-		}
+	const body = res.ok ? "" : await res.text().catch(() => "");
+	const verdict = judge(res.status, res.headers, body, Date.now());
+	if (verdict.kind !== "ok" && verdict.kind !== "limited") throw toAiError(res.status, body);
+	const stored = {
+		id: newId(),
+		label: label.trim(),
+		key,
+		enabled: true,
+		status: verdict.status
+	};
+	ctx.store.update((doc) => (doc[s] ??= emptyPool()).keys.push(stored));
+	return {
+		id: stored.id,
+		label: stored.label,
+		hint: mask(key),
+		enabled: true,
+		status: stored.status
+	};
+}
+async function checkKeys(ctx, s) {
+	const pool = ctx.store.load()[s] ?? emptyPool();
+	const base = origin(s, pool.settings);
+	const health = /* @__PURE__ */ new Map();
+	await Promise.all(pool.keys.filter((k) => k.enabled).map(async (k) => {
+		const res = await fetchModels(ctx, s, k.key, base).catch(() => null);
+		if (!res) return;
+		const verdict = judge(res.status, res.headers, res.ok ? "" : await res.text().catch(() => ""), Date.now());
+		if (verdict.kind === "ok" || verdict.kind === "invalid" || verdict.kind === "limited") health.set(k.id, verdict.status);
+	}));
+	ctx.store.update((doc) => {
+		for (const k of doc[s]?.keys ?? []) k.status = health.get(k.id) ?? k.status;
+	});
+	return masked(ctx.store.load()[s]);
+}
+/**
+* The user's own API keys in browser storage, several per key service. Requests balance over the usable keys of a
+* service and skip failing keys, recording why they failed.
+*/
+function createBrowserKeys(options = {}) {
+	const store = poolStore(options.prefix ?? "ai:", () => options.storage ?? globalThis.localStorage);
+	const services = options.services ?? KEY_SERVICES;
+	const ctx = {
+		store,
+		fetch: options.fetch ?? ((input, init) => fetch(input, init)),
+		counters: /* @__PURE__ */ new Map()
+	};
+	function keyService(id) {
+		const s = services.find((x) => x === id);
+		if (!s) throw new AiError("bad_request", `Unknown key service ${id}`);
+		return s;
 	}
 	return {
 		async connections() {
-			return providers.map((p) => {
-				const key = read(p);
+			const doc = store.load();
+			return services.map((s) => {
+				const { name, dialect, keysUrl, docsUrl, usageUrl } = SERVICE_INFO[s];
 				return {
-					id: p,
+					id: s,
 					kind: "key",
-					dialect: VENDORS[p].dialect,
-					name: VENDORS[p].name,
-					connected: !!key,
-					account: key ? mask(key) : void 0,
+					dialect,
+					name,
+					connected: (doc[s]?.keys ?? []).some((k) => k.enabled && k.status.state !== "invalid"),
 					enabled: true,
-					keysUrl: VENDORS[p].keysUrl,
-					usageUrl: VENDORS[p].usageUrl
+					keysUrl,
+					docsUrl,
+					usageUrl
 				};
 			});
 		},
-		async saveKey(id, key) {
-			const p = provider(id);
-			const trimmed = key?.trim() ?? "";
-			if (trimmed) await listModels(api, p, trimmed, "chat");
-			try {
-				if (trimmed) storage()?.setItem(`${prefix}key:${p}`, trimmed);
-				else storage()?.removeItem(`${prefix}key:${p}`);
-			} catch {
-				throw new AiError("unknown", "This browser cannot store the key.");
-			}
+		async pools() {
+			const doc = store.load();
+			return Object.fromEntries(services.map((s) => [s, masked(doc[s])]));
 		},
-		async clearBrowserKeys() {
-			try {
-				for (const p of Object.keys(VENDORS)) storage()?.removeItem(`${prefix}key:${p}`);
-			} catch {
-				throw new AiError("unknown", "This browser cannot remove the keys.");
-			}
+		addKey: (id, secret, label = "") => addKey(ctx, keyService(id), secret, label),
+		async updateKey(id, keyId, patch) {
+			const s = keyService(id);
+			store.update((doc) => {
+				const k = doc[s]?.keys.find((x) => x.id === keyId);
+				if (!k) throw new AiError("bad_request", "The key is not saved.");
+				if (patch.label !== void 0) k.label = patch.label.trim();
+				if (patch.enabled !== void 0) {
+					if (patch.enabled && !k.enabled && k.status.state === "invalid") k.status = { state: "" };
+					k.enabled = patch.enabled;
+				}
+			});
 		},
-		models: (id, signal) => listModels(api, provider(id), read(id), "chat", signal),
-		imageModels: (id, signal) => listModels(api, provider(id), read(id), "image", signal),
-		speechModels: (id, signal) => listModels(api, provider(id), read(id), "speech", signal),
-		generateImage: (id, request, signal) => generateImage(api, provider(id), read(id), request, signal),
-		synthesizeSpeech: (id, request, signal) => synthesizeSpeech(api, provider(id), read(id), request, signal),
+		async removeKey(id, keyId) {
+			const s = keyService(id);
+			store.update((doc) => {
+				const pool = doc[s];
+				if (pool) pool.keys = pool.keys.filter((k) => k.id !== keyId);
+			});
+		},
+		async saveSettings(id, settings) {
+			const s = keyService(id);
+			const fields = Object.keys(settingsErrors(settings));
+			if (fields.length) throw new AiError("bad_request", `The settings are not valid: ${fields.join(", ") || "settings"}.`, 422, "validation");
+			store.update((doc) => {
+				(doc[s] ??= emptyPool()).settings = settings;
+			});
+		},
+		checkKeys: async (id) => checkKeys(ctx, keyService(id)),
+		clearBrowserKeys: async () => store.clear(),
+		models: (id, signal) => listModels(ctx, keyService(id), "chat", signal),
+		imageModels: (id, signal) => listModels(ctx, keyService(id), "image", signal),
+		speechModels: (id, signal) => listModels(ctx, keyService(id), "speech", signal),
+		generateImage: (id, request, signal) => generateImage(ctx, keyService(id), request, signal),
+		synthesizeSpeech: (id, request, signal) => synthesizeSpeech(ctx, keyService(id), request, signal),
+		/** fails over on the HTTP status only, before any body streams */
 		transport(id) {
-			const p = provider(id);
-			return ({ model, body }, signal) => {
-				const key = read(p);
-				if (!key) return Promise.reject(missingKey(p));
-				const init = (payload) => ({
-					method: "POST",
-					headers: {
-						...headers(p, key),
-						"Content-Type": "application/json",
-						Accept: "text/event-stream"
-					},
-					body: JSON.stringify(payload),
-					signal
-				});
-				if (p === "openai") return doFetch(`${base(p)}/v1/responses`, init(body));
-				if (p === "anthropic") return doFetch(`${base(p)}/v1/messages`, init(body));
-				const rest = { ...body };
-				delete rest.model;
-				return doFetch(`${base(p)}/v1beta/models/${encodeURIComponent(model)}:streamGenerateContent?alt=sse`, init(rest));
-			};
+			const s = keyService(id);
+			return ({ model, body }, signal) => balance(ctx, s, chatAttempt(ctx, s, model, body, signal), signal);
 		}
 	};
 }
-/** each id goes to the first backend that lists it; a backend that fails to list is skipped unless all fail */
+/** the pool methods of a merged backend, each sent to the backend that lists the key service */
+function mergePools(merged, backends, owner) {
+	const lists = backends.flatMap((b) => b.pools ? [b.pools.bind(b)] : []);
+	if (!lists.length) return;
+	async function pool(service) {
+		const b = await owner(service);
+		if (!hasKeyPools(b)) throw new AiError("bad_request", `${service} has no key pool`);
+		return b;
+	}
+	merged.pools = async () => Object.assign({}, ...(await Promise.all(lists.map((list) => list()))).toReversed());
+	merged.addKey = async (service, secret, label) => (await pool(service)).addKey(service, secret, label);
+	merged.updateKey = async (service, id, patch) => (await pool(service)).updateKey(service, id, patch);
+	merged.removeKey = async (service, id) => (await pool(service)).removeKey(service, id);
+	merged.saveSettings = async (service, settings) => (await pool(service)).saveSettings(service, settings);
+	merged.checkKeys = async (service) => (await pool(service)).checkKeys(service);
+}
+/** each id goes to the first backend that lists it. A backend that fails to list is skipped unless all fail. */
 function mergeBackends(...backends) {
 	const owners = /* @__PURE__ */ new Map();
 	async function owner(id) {
@@ -4860,14 +5499,16 @@ function mergeBackends(...backends) {
 		async connections() {
 			const settled = await Promise.allSettled(backends.map((b) => b.connections()));
 			const rejected = settled.filter((r) => r.status === "rejected");
-			if (rejected.length && rejected.length === settled.length) throw rejected[0].reason;
+			const first = rejected[0];
+			if (first && rejected.length === settled.length) throw first.reason;
 			const out = [];
 			owners.clear();
 			settled.forEach((result, i) => {
-				if (result.status === "rejected") return;
+				const backend = backends[i];
+				if (result.status === "rejected" || !backend) return;
 				for (const c of result.value) {
 					if (owners.has(c.id)) continue;
-					owners.set(c.id, backends[i]);
+					owners.set(c.id, backend);
 					out.push(c);
 				}
 			});
@@ -4888,11 +5529,6 @@ function mergeBackends(...backends) {
 			if (!b.logout) throw new AiError("bad_request", `${id} cannot sign out`);
 			return b.logout(id);
 		},
-		async saveKey(id, key) {
-			const b = await owner(id);
-			if (!b.saveKey) throw new AiError("bad_request", `${id} does not take a key`);
-			return b.saveKey(id, key);
-		},
 		models: async (id, signal) => (await owner(id)).models(id, signal),
 		imageModels: async (id, signal) => await (await owner(id)).imageModels?.(id, signal) ?? [],
 		speechModels: async (id, signal) => await (await owner(id)).speechModels?.(id, signal) ?? [],
@@ -4910,59 +5546,31 @@ function mergeBackends(...backends) {
 			return async (request, signal) => (await owner(id)).transport(id)(request, signal);
 		}
 	};
-	const browserBackends = backends.filter((b) => b.clearBrowserKeys);
-	if (browserBackends.length) merged.clearBrowserKeys = async () => {
-		await Promise.all(browserBackends.map((b) => b.clearBrowserKeys()));
+	mergePools(merged, backends, owner);
+	const clears = backends.flatMap((b) => b.clearBrowserKeys ? [b.clearBrowserKeys.bind(b)] : []);
+	if (clears.length) merged.clearBrowserKeys = async () => {
+		await Promise.all(clears.map((clear) => clear()));
 	};
 	return merged;
 }
 // src/backend/server.ts
-var DEFAULTS = {
-	chatgpt: {
-		name: "ChatGPT",
-		dialect: "responses",
+var LOGIN_DEFAULTS = {
+	"openai-oauth": {
 		login: "paste",
 		hint: "The page after the sign-in does not load. Copy its address and paste it here."
 	},
-	codex: {
-		name: "ChatGPT (Codex)",
-		dialect: "responses",
+	"openai-codex": {
 		login: "device",
 		wire: { reasoning: true }
 	},
-	claude: {
-		name: "Claude",
-		dialect: "messages",
-		login: "paste"
-	},
-	antigravity: {
-		name: "Google",
-		dialect: "generate",
-		login: "paste"
-	},
-	openai: {
-		name: "OpenAI",
-		dialect: "responses",
-		keysUrl: "https://platform.openai.com/api-keys",
-		usageUrl: "https://platform.openai.com/usage"
-	},
-	anthropic: {
-		name: "Anthropic",
-		dialect: "messages",
-		keysUrl: "https://console.anthropic.com/settings/keys",
-		usageUrl: "https://console.anthropic.com/settings/usage"
-	},
-	gemini: {
-		name: "Gemini",
-		dialect: "generate",
-		keysUrl: "https://aistudio.google.com/apikey",
-		usageUrl: "https://aistudio.google.com/usage"
-	}
+	"anthropic-claude-code": { login: "paste" },
+	"google-antigravity": { login: "paste" }
 };
-var ORDER = Object.keys(DEFAULTS);
+var SITE_PREFIX = "site:";
 /** server codes that mean the browser must sign in again */
 var AUTH_CODES = /^(not_connected|oauth_expired|oauth_key_(missing|mismatch|invalid)|unauthorized)$/;
-/** the code and message of a server error: `{error: {code, message}}` or `{error: code, message}` */
+var isObject = (v) => !!v && typeof v === "object" && !Array.isArray(v);
+/** the code and message of a server error, `{error: {code, message, fields}}` or `{error: code, message}` */
 function serverError(body) {
 	let parsed;
 	try {
@@ -4970,23 +5578,34 @@ function serverError(body) {
 	} catch {
 		return null;
 	}
-	if (!parsed || typeof parsed !== "object" || !("error" in parsed)) return null;
+	if (!isObject(parsed)) return null;
 	const { error } = parsed;
 	if (typeof error === "string") return {
 		code: error,
-		message: "message" in parsed && typeof parsed.message === "string" ? parsed.message : error,
+		message: typeof parsed.message === "string" ? parsed.message : error,
 		flat: true
 	};
-	if (error && typeof error === "object" && "code" in error && typeof error.code === "string") {
-		const message = "message" in error && typeof error.message === "string" ? error.message : error.code;
+	if (isObject(error) && typeof error.code === "string") {
+		const fields = isObject(error.fields) ? Object.fromEntries(Object.entries(error.fields).map(([k, v]) => [k, String(v)])) : void 0;
 		return {
 			code: error.code,
-			message,
-			flat: false
+			message: typeof error.message === "string" ? error.message : error.code,
+			flat: false,
+			fields
 		};
 	}
 	return null;
 }
+/** a server error with the field paths of a 422 validation answer */
+var ServerFieldsError = class extends AiError {
+	/** messages by field path, for example `services.google-studio.keys.0.secret` */
+	fields;
+	constructor(message, status, code, fields) {
+		super("bad_request", message, status, code);
+		this.name = "ServerFieldsError";
+		this.fields = fields;
+	}
+};
 function serverClient(options) {
 	const base = options.baseUrl.replace(/\/+$/, "");
 	const doFetch = options.fetch ?? ((input, init) => fetch(input, init));
@@ -5014,6 +5633,7 @@ function serverClient(options) {
 		if (!res.ok) {
 			const e = serverError(text);
 			if (!e) throw toAiError(res.status, text);
+			if (e.fields) throw new ServerFieldsError(message(e.code, e.message), res.status, e.code, e.fields);
 			throw new AiError(res.status === 401 || res.status === 403 || AUTH_CODES.test(e.code) ? "auth" : res.status === 429 ? "rate_limit" : res.status >= 500 ? "server" : "bad_request", message(e.code, e.message), res.status, e.code);
 		}
 		return {
@@ -5047,33 +5667,47 @@ async function chatError(res, message) {
 		headers: { "Content-Type": "application/json" }
 	});
 }
-function serverConnection(id, st, override = {}) {
-	const { hint: _hint, ...defaults } = DEFAULTS[id];
+/** the connection of a service status. Login services keep their id, site pools become `site:<service>`. */
+function serverConnection(service, st, override = {}) {
+	const info = SERVICE_INFO[service];
 	const { hint: _override, ...over } = override;
+	if (st.kind === "site") return {
+		name: info.name,
+		dialect: info.dialect,
+		docsUrl: info.docsUrl,
+		...over,
+		id: SITE_PREFIX + service,
+		kind: "site",
+		connected: st.connected,
+		enabled: st.enabled
+	};
+	const { hint: _hint, ...defaults } = LOGIN_DEFAULTS[service] ?? {};
 	const here = st.connected && st.key_match !== false;
 	return {
+		name: info.name,
+		dialect: info.dialect,
 		...defaults,
 		...over,
-		id,
-		kind: st.kind === "oauth" ? "subscription" : "key",
+		id: service,
+		kind: "subscription",
 		connected: here,
 		account: here ? st.email || st.account_id || void 0 : void 0,
 		enabled: st.enabled
 	};
 }
-/** the image and speech routes. A provider without the kind answers 404, which lists no models. */
-function mediaRoutes(call, provider) {
-	async function list(id, route, signal) {
+/** the image and speech routes. A service without the kind answers 404, which lists no models. */
+function mediaRoutes(call, route) {
+	async function list(id, path, signal) {
 		try {
-			const { data } = await call("GET", `/${await provider(id)}/${route}`, void 0, signal);
+			const { data } = await call("GET", `/${await route(id)}/${path}`, void 0, signal);
 			return data.models ?? [];
 		} catch (e) {
 			if (e instanceof AiError && e.status === 404) return [];
 			throw e;
 		}
 	}
-	async function make(id, route, request, signal) {
-		const { data } = await call("POST", `/${await provider(id)}/${route}`, request, signal);
+	async function make(id, path, request, signal) {
+		const { data } = await call("POST", `/${await route(id)}/${path}`, request, signal);
 		const first = data?.data?.[0];
 		if (!first?.b64_json) throw new AiError("server", "The server returned no media.");
 		return {
@@ -5088,40 +5722,50 @@ function mediaRoutes(call, provider) {
 		synthesizeSpeech: (id, request, signal) => make(id, "speech", request, signal)
 	};
 }
+/** the service ids the backend lists, in order */
+function listedServices(options, listed) {
+	const kinds = options.kinds ?? ["login", "site"];
+	return (options.services ? listed.map((s) => s.id) : [...LOGIN_SERVICES, ...KEY_SERVICES]).filter((id) => kinds.includes(SERVICE_INFO[id].kind === "login" ? "login" : "site"));
+}
 /**
-* The backend of a server running the aiserver handler, with subscription sign-ins and server-stored API keys behind
-* the server's proxy. Merge it with createBrowserKeys to offer browser-held keys next to the sign-ins.
+* The backend of a server running the aiserver handler, with subscription sign-ins and the site's key pools behind the
+* server's proxy. Merge it with createBrowserKeys to offer the user's own keys next to them.
 */
 function createServerBackend(options) {
 	const { base, fetch: doFetch, headers, message, call } = serverClient(options);
-	const listed = (options.providers ?? ORDER).map((p) => typeof p === "string" ? { id: p } : p);
+	const listed = (options.services ?? []).map((s) => typeof s === "string" ? { id: s } : s);
 	const overrides = new Map(listed.map(({ id, ...rest }) => [id, rest]));
+	const ids = listedServices(options, listed);
 	const logins = /* @__PURE__ */ new Map();
+	/** the service and status of each listed connection id */
 	const statuses = /* @__PURE__ */ new Map();
-	/** the path segment of a provider of the given kind, listing the connections first when they are unknown */
-	async function provider(id, kind) {
+	/** the path segment of a connection, listing the connections first when they are unknown */
+	async function route(id, kind) {
 		if (!statuses.size) await backend.connections();
-		const st = statuses.get(id);
-		if (!st || kind && st.kind !== kind) throw new AiError("bad_request", `Unknown connection ${id}`);
-		return encodeURIComponent(id);
+		const entry = statuses.get(id);
+		if (!entry || kind && entry.status.kind !== kind) throw new AiError("bad_request", `Unknown connection ${id}`);
+		return encodeURIComponent(entry.service);
 	}
 	const backend = {
 		async connections() {
 			const { data } = await call("GET", "/status");
-			const ids = options.providers ? listed.map((p) => p.id) : [...ORDER.filter((id) => data.providers[id]?.kind === "oauth"), ...ORDER.filter((id) => data.providers[id]?.kind === "key")];
+			const found = data?.services ?? {};
 			statuses.clear();
 			const out = [];
 			for (const id of ids) {
-				const st = data.providers[id];
-				if (!st) continue;
-				statuses.set(id, st);
+				const st = found[id];
+				if (!st || st.kind !== (SERVICE_INFO[id].kind === "login" ? "login" : "site")) continue;
 				const c = serverConnection(id, st, overrides.get(id));
+				statuses.set(c.id, {
+					service: id,
+					status: st
+				});
 				out.push(options.connection ? options.connection(c, st) : c);
 			}
 			return out;
 		},
 		async startLogin(id) {
-			const p = await provider(id, "oauth");
+			const p = await route(id, "login");
 			const { data } = await call("POST", `/oauth/${p}/start`);
 			logins.set(id, data.login_id);
 			if (data.flow === "device") return {
@@ -5134,12 +5778,12 @@ function createServerBackend(options) {
 			return {
 				kind: "paste",
 				url: data.authorize_url ?? "",
-				hint: overrides.get(id)?.hint ?? DEFAULTS[id].hint,
+				hint: overrides.get(id)?.hint ?? LOGIN_DEFAULTS[id]?.hint,
 				expiresIn: data.expires_in
 			};
 		},
 		async completeLogin(id, pasted) {
-			const p = await provider(id, "oauth");
+			const p = await route(id, "login");
 			const loginId = logins.get(id);
 			if (!loginId) throw new AiError("bad_request", message("oauth_login", "The sign-in attempt is unknown or expired. Start again."), 400, "oauth_login");
 			const { status } = await call("POST", `/oauth/${p}/complete`, {
@@ -5151,22 +5795,17 @@ function createServerBackend(options) {
 			return "connected";
 		},
 		async logout(id) {
-			await call("DELETE", `/oauth/${await provider(id, "oauth")}`);
-		},
-		async saveKey(id, key) {
-			const p = await provider(id, "key");
-			if (key === null) await call("DELETE", `/keys/${p}`);
-			else await call("PUT", `/keys/${p}`, { api_key: key });
+			await call("DELETE", `/oauth/${await route(id, "login")}`);
 		},
 		async models(id, signal) {
-			const { data } = await call("GET", `/${await provider(id)}/models`, void 0, signal);
+			const { data } = await call("GET", `/${await route(id)}/models`, void 0, signal);
 			return data.models ?? [];
 		},
-		...mediaRoutes(call, (id) => provider(id)),
+		...mediaRoutes(call, (id) => route(id)),
 		/** the caller sends through core/sse send, which turns a failed response into an AiError */
 		transport(id) {
 			return async ({ body }, signal) => {
-				return chatError(await doFetch(`${base}/${await provider(id)}/chat`, {
+				return chatError(await doFetch(`${base}/${await route(id)}/chat`, {
 					method: "POST",
 					credentials: "same-origin",
 					headers: headers({
@@ -5180,6 +5819,23 @@ function createServerBackend(options) {
 		}
 	};
 	return backend;
+}
+/** the site administration routes of the aiserver handler */
+function createSiteAdmin(options) {
+	const { call } = serverClient(options);
+	const segment = (service$1) => {
+		if (service(service$1)?.kind !== "key") throw new AiError("bad_request", `Unknown key service ${service$1}`);
+		return encodeURIComponent(service$1);
+	};
+	return {
+		load: async () => (await call("GET", "/admin/site")).data,
+		save: async (input) => (await call("PUT", "/admin/site", input)).data,
+		check: async (service) => (await call("POST", `/admin/site/${segment(service)}/check`)).data,
+		async models(service, use, signal) {
+			const { data } = await call("GET", `/admin/site/${segment(service)}/models?use=${encodeURIComponent(use)}`, void 0, signal);
+			return data?.models ?? [];
+		}
+	};
 }
 // src/browser/tool-host.ts
 function toResult(value) {
@@ -5460,6 +6116,15 @@ function sanitizeHtml(html) {
 function renderMarkdown(source) {
 	return sanitizeHtml(md.render(source));
 }
+/** the text of markdown as it reads aloud. Blocks end with a blank line and code blocks are left out. */
+function markdownText(source) {
+	const out = [];
+	for (const tok of md.parse(source, {})) if (tok.type === "inline") {
+		for (const child of tok.children ?? []) if (child.type === "softbreak" || child.type === "hardbreak") out.push("\n");
+		else if (child.type === "text" || child.type === "code_inline") out.push(child.content);
+	} else if (tok.block && tok.nesting === -1) out.push("\n\n");
+	return out.join("").replaceAll(/[ \t]*\n[ \t]*\n\s*/g, "\n\n").trim();
+}
 // src/ui/composables.ts
 function useAiInstance(props) {
 	return props.ai ?? useAi();
@@ -5713,6 +6378,141 @@ function usageText(usage, t, locale) {
 function toolList(names, t, locale, titles = {}) {
 	return new Intl.ListFormat(locale, { type: "conjunction" }).format(names.map((n) => toolLabel(n, t, titles[n])));
 }
+var UNITS = [
+	["day", 864e5],
+	["hour", 36e5],
+	["minute", 6e4],
+	["second", 1e3]
+];
+/** an instant relative to now, for example "5 minutes ago" or "in 2 hours" */
+function relativeTime(iso, locale, now = Date.now()) {
+	const diff = Date.parse(iso) - now;
+	if (Number.isNaN(diff)) return "";
+	const format = new Intl.RelativeTimeFormat(locale, { numeric: "auto" });
+	for (const [unit, ms] of UNITS) if (Math.abs(diff) >= ms || unit === "second") return format.format(Math.round(diff / ms), unit);
+	return "";
+}
+// src/ui/narrate.ts
+var CHUNK_CHARS = 3e3;
+/** pieces of at most `max` characters that end at a word or better, joined back with spaces */
+function hardSplit(text, max) {
+	const out = [];
+	let rest = text;
+	while (rest.length > max) {
+		const space = rest.lastIndexOf(" ", max);
+		const cut = space > max / 2 ? space : max;
+		out.push(rest.slice(0, cut).trim());
+		rest = rest.slice(cut).trim();
+	}
+	if (rest) out.push(rest);
+	return out;
+}
+/** packs pieces into chunks of at most `max` characters */
+function pack(pieces, max, joiner) {
+	const out = [];
+	let current = "";
+	for (const piece of pieces) {
+		if (current && current.length + joiner.length + piece.length > max) {
+			out.push(current);
+			current = "";
+		}
+		current = current ? current + joiner + piece : piece;
+	}
+	if (current) out.push(current);
+	return out;
+}
+/**
+* the text in chunks of at most `max` characters for speech requests. Chunks end at a paragraph where one fits, else
+* at a sentence, else at a word.
+*/
+function speechChunks(text, max = CHUNK_CHARS) {
+	return pack(text.split(/\n\s*\n/).map((p) => p.trim()).filter(Boolean).flatMap((p) => {
+		if (p.length <= max) return [p];
+		return pack(p.split(/(?<=[.!?…])\s+/).flatMap((s) => s.length > max ? hardSplit(s, max) : [s]), max, " ");
+	}), max, "\n\n");
+}
+var aborted = () => new DOMException("aborted", "AbortError");
+/** plays a recording in an audio element until it ends or the signal aborts */
+function playBlob(audio, signal) {
+	const { promise, resolve, reject } = Promise.withResolvers();
+	const url = URL.createObjectURL(audio);
+	const element = new Audio(url);
+	const listeners = new AbortController();
+	const finish = (error) => {
+		listeners.abort();
+		element.pause();
+		URL.revokeObjectURL(url);
+		if (error) reject(error);
+		else resolve();
+	};
+	element.addEventListener("ended", () => finish(), { signal: listeners.signal });
+	element.addEventListener("error", () => finish(/* @__PURE__ */ new Error("The audio could not be played.")), { signal: listeners.signal });
+	signal.addEventListener("abort", () => finish(aborted()), { signal: listeners.signal });
+	element.play().catch(finish);
+	return promise;
+}
+/** reads texts aloud chunk by chunk, making the next chunk while the current one plays */
+function createNarrator(synthesize, play = playBlob) {
+	const state = reactive({
+		playing: null,
+		loading: false,
+		error: null
+	});
+	let controller = null;
+	async function run(id, chunks, signal) {
+		let next = synthesize(chunks[0] ?? "", signal);
+		for (let i = 0; i < chunks.length; i++) {
+			const audio = await next;
+			if (signal.aborted) return;
+			const following = chunks[i + 1];
+			if (following !== void 0) {
+				next = synthesize(following, signal);
+				next.catch(() => void 0);
+			}
+			if (state.playing === id) state.loading = false;
+			await play(audio, signal);
+			if (signal.aborted) return;
+		}
+	}
+	function stop() {
+		controller?.abort();
+		controller = null;
+		state.playing = null;
+		state.loading = false;
+	}
+	return {
+		get playing() {
+			return state.playing;
+		},
+		get loading() {
+			return state.loading;
+		},
+		get error() {
+			return state.error;
+		},
+		stop,
+		toggle(id, text) {
+			const wasPlaying = state.playing === id;
+			stop();
+			if (wasPlaying) return;
+			const chunks = speechChunks(text);
+			if (!chunks.length) return;
+			const own = new AbortController();
+			controller = own;
+			state.playing = id;
+			state.loading = true;
+			state.error = null;
+			run(id, chunks, own.signal).catch((e) => {
+				if (!own.signal.aborted) state.error = {
+					id,
+					message: errorText(e)
+				};
+			}).finally(() => {
+				if (controller === own) stop();
+			});
+		}
+	};
+}
 // src/ui/refs.ts
 var OPENERS = /[\s([{'"]/;
 var CLOSERS = /[\s.,;:!?)\]}'"]/;
@@ -5890,59 +6690,59 @@ function approvalDiff(before, after) {
 	};
 }
 // src/components/AiApproval.vue?vue&type=script&setup=true&lang.ts
-var _hoisted_1$17 = ["aria-label"];
-var _hoisted_2$15 = { class: "ai-approval-head" };
-var _hoisted_3$14 = { class: "ai-approval-question" };
-var _hoisted_4$12 = { class: "ai-approval-tool ai-truncate" };
-var _hoisted_5$12 = { class: "ai-approval-preview" };
-var _hoisted_6$12 = {
+var _hoisted_1$20 = ["aria-label"];
+var _hoisted_2$18 = { class: "ai-approval-head" };
+var _hoisted_3$17 = { class: "ai-approval-question" };
+var _hoisted_4$15 = { class: "ai-approval-tool ai-truncate" };
+var _hoisted_5$15 = { class: "ai-approval-preview" };
+var _hoisted_6$15 = {
 	key: 0,
 	class: "ai-approval-hint"
 };
-var _hoisted_7$11 = {
+var _hoisted_7$14 = {
 	key: 1,
 	class: "ai-approval-summary"
 };
-var _hoisted_8$11 = {
+var _hoisted_8$14 = {
 	key: 2,
 	role: "status",
 	class: "ai-approval-hint"
 };
-var _hoisted_9$11 = {
+var _hoisted_9$14 = {
 	key: 3,
 	role: "status",
 	class: "ai-approval-hint"
 };
-var _hoisted_10$10 = {
+var _hoisted_10$13 = {
 	key: 4,
 	class: "ai-args ai-approval-fields"
 };
-var _hoisted_11$10 = { class: "ai-long" };
-var _hoisted_12$9 = {
+var _hoisted_11$13 = { class: "ai-long" };
+var _hoisted_12$12 = {
 	key: 5,
 	class: "ai-approval-diff"
 };
-var _hoisted_13$9 = { class: "ai-approval-hint" };
-var _hoisted_14$8 = {
+var _hoisted_13$12 = { class: "ai-approval-hint" };
+var _hoisted_14$11 = {
 	key: 0,
 	class: "ai-approval-hint"
 };
-var _hoisted_15$7 = ["aria-label"];
-var _hoisted_16$7 = {
+var _hoisted_15$10 = ["aria-label"];
+var _hoisted_16$9 = {
 	key: 0,
 	class: "ai-diff-skip"
 };
-var _hoisted_17$7 = { "aria-hidden": "true" };
-var _hoisted_18$5 = {
+var _hoisted_17$9 = { "aria-hidden": "true" };
+var _hoisted_18$8 = {
 	key: 6,
 	class: "ai-approval-raw"
 };
-var _hoisted_19$3 = { class: "ai-args ai-approval-args" };
-var _hoisted_20$3 = {
+var _hoisted_19$6 = { class: "ai-args ai-approval-args" };
+var _hoisted_20$6 = {
 	key: 7,
 	class: "ai-args ai-approval-args"
 };
-var _hoisted_21$2 = { class: "ai-approval-actions" };
+var _hoisted_21$5 = { class: "ai-approval-actions" };
 // src/components/AiApproval.vue
 var AiApproval_default = /* @__PURE__ */ defineComponent({
 	__name: "AiApproval",
@@ -5970,43 +6770,43 @@ var AiApproval_default = /* @__PURE__ */ defineComponent({
 				role: "group",
 				"aria-label": external.value ? unref(t)("approval.confirm") : unref(t)("approval.ask")
 			}, [
-				createElementVNode("div", _hoisted_2$15, [
+				createElementVNode("div", _hoisted_2$18, [
 					(openBlock(), createBlock(resolveDynamicComponent(external.value ? unref(ShieldAlert) : unref(ShieldQuestion)), { class: "ai-approval-icon" })),
-					createElementVNode("span", _hoisted_3$14, toDisplayString(external.value ? unref(t)("approval.confirm") : unref(t)("approval.ask")), 1),
-					createElementVNode("span", _hoisted_4$12, toDisplayString(label.value), 1)
+					createElementVNode("span", _hoisted_3$17, toDisplayString(external.value ? unref(t)("approval.confirm") : unref(t)("approval.ask")), 1),
+					createElementVNode("span", _hoisted_4$15, toDisplayString(label.value), 1)
 				]),
-				createElementVNode("div", _hoisted_5$12, [
-					preview.value?.categoryHint ? (openBlock(), createElementBlock("p", _hoisted_6$12, toDisplayString(preview.value.categoryHint), 1)) : createCommentVNode("", true),
-					preview.value?.summary ? (openBlock(), createElementBlock("p", _hoisted_7$11, toDisplayString(preview.value.summary), 1)) : createCommentVNode("", true),
-					__props.approval.previewLoading ? (openBlock(), createElementBlock("p", _hoisted_8$11, toDisplayString(unref(t)("approval.previewLoading")), 1)) : createCommentVNode("", true),
-					__props.approval.previewError ? (openBlock(), createElementBlock("p", _hoisted_9$11, toDisplayString(unref(t)("approval.previewError")), 1)) : createCommentVNode("", true),
-					preview.value?.fields?.length ? (openBlock(), createElementBlock("dl", _hoisted_10$10, [(openBlock(true), createElementBlock(Fragment, null, renderList(preview.value.fields, (field, index) => {
-						return openBlock(), createElementBlock(Fragment, { key: index }, [createElementVNode("dt", null, toDisplayString(field.label), 1), createElementVNode("dd", _hoisted_11$10, toDisplayString(field.value), 1)], 64);
+				createElementVNode("div", _hoisted_5$15, [
+					preview.value?.categoryHint ? (openBlock(), createElementBlock("p", _hoisted_6$15, toDisplayString(preview.value.categoryHint), 1)) : createCommentVNode("", true),
+					preview.value?.summary ? (openBlock(), createElementBlock("p", _hoisted_7$14, toDisplayString(preview.value.summary), 1)) : createCommentVNode("", true),
+					__props.approval.previewLoading ? (openBlock(), createElementBlock("p", _hoisted_8$14, toDisplayString(unref(t)("approval.previewLoading")), 1)) : createCommentVNode("", true),
+					__props.approval.previewError ? (openBlock(), createElementBlock("p", _hoisted_9$14, toDisplayString(unref(t)("approval.previewError")), 1)) : createCommentVNode("", true),
+					preview.value?.fields?.length ? (openBlock(), createElementBlock("dl", _hoisted_10$13, [(openBlock(true), createElementBlock(Fragment, null, renderList(preview.value.fields, (field, index) => {
+						return openBlock(), createElementBlock(Fragment, { key: index }, [createElementVNode("dt", null, toDisplayString(field.label), 1), createElementVNode("dd", _hoisted_11$13, toDisplayString(field.value), 1)], 64);
 					}), 128))])) : createCommentVNode("", true),
-					diff.value ? (openBlock(), createElementBlock("div", _hoisted_12$9, [
-						createElementVNode("p", _hoisted_13$9, toDisplayString(diff.value.truncated ? unref(t)("approval.truncated") : !diff.value.added && !diff.value.removed ? unref(t)("approval.noChange") : unref(t)("approval.summary", {
+					diff.value ? (openBlock(), createElementBlock("div", _hoisted_12$12, [
+						createElementVNode("p", _hoisted_13$12, toDisplayString(diff.value.truncated ? unref(t)("approval.truncated") : !diff.value.added && !diff.value.removed ? unref(t)("approval.noChange") : unref(t)("approval.summary", {
 							added: diff.value.added,
 							removed: diff.value.removed
 						})), 1),
-						diff.value.rows.length ? (openBlock(), createElementBlock("p", _hoisted_14$8, "− " + toDisplayString(unref(t)("approval.before")) + " / + " + toDisplayString(unref(t)("approval.after")), 1)) : createCommentVNode("", true),
+						diff.value.rows.length ? (openBlock(), createElementBlock("p", _hoisted_14$11, "− " + toDisplayString(unref(t)("approval.before")) + " / + " + toDisplayString(unref(t)("approval.after")), 1)) : createCommentVNode("", true),
 						diff.value.rows.length ? (openBlock(), createElementBlock("pre", {
 							key: 1,
 							tabindex: "0",
 							"aria-label": unref(t)("approval.diff")
 						}, [(openBlock(true), createElementBlock(Fragment, null, renderList(diff.value.rows, (row, index) => {
-							return openBlock(), createElementBlock(Fragment, { key: index }, [row.type === "skip" ? (openBlock(), createElementBlock("div", _hoisted_16$7, toDisplayString(unref(t)("approval.skipped", { n: row.count })), 1)) : (openBlock(), createElementBlock("div", {
+							return openBlock(), createElementBlock(Fragment, { key: index }, [row.type === "skip" ? (openBlock(), createElementBlock("div", _hoisted_16$9, toDisplayString(unref(t)("approval.skipped", { n: row.count })), 1)) : (openBlock(), createElementBlock("div", {
 								key: 1,
 								class: normalizeClass(`ai-diff-${row.type}`)
-							}, [createElementVNode("span", _hoisted_17$7, toDisplayString(row.type === "add" ? "+ " : row.type === "del" ? "− " : "  "), 1), createTextVNode(toDisplayString(row.text), 1)], 2))], 64);
-						}), 128))], 8, _hoisted_15$7)) : createCommentVNode("", true)
+							}, [createElementVNode("span", _hoisted_17$9, toDisplayString(row.type === "add" ? "+ " : row.type === "del" ? "− " : "  "), 1), createTextVNode(toDisplayString(row.text), 1)], 2))], 64);
+						}), 128))], 8, _hoisted_15$10)) : createCommentVNode("", true)
 					])) : createCommentVNode("", true),
-					rows.value.length && preview.value ? (openBlock(), createElementBlock("details", _hoisted_18$5, [createElementVNode("summary", null, toDisplayString(unref(t)("approval.details")), 1), createElementVNode("dl", _hoisted_19$3, [(openBlock(true), createElementBlock(Fragment, null, renderList(rows.value, (row) => {
+					rows.value.length && preview.value ? (openBlock(), createElementBlock("details", _hoisted_18$8, [createElementVNode("summary", null, toDisplayString(unref(t)("approval.details")), 1), createElementVNode("dl", _hoisted_19$6, [(openBlock(true), createElementBlock(Fragment, null, renderList(rows.value, (row) => {
 						return openBlock(), createElementBlock(Fragment, { key: row.key }, [createElementVNode("dt", null, toDisplayString(row.key), 1), createElementVNode("dd", { class: normalizeClass({ "ai-long": row.long }) }, toDisplayString(row.value), 3)], 64);
-					}), 128))])])) : rows.value.length ? (openBlock(), createElementBlock("dl", _hoisted_20$3, [(openBlock(true), createElementBlock(Fragment, null, renderList(rows.value, (row) => {
+					}), 128))])])) : rows.value.length ? (openBlock(), createElementBlock("dl", _hoisted_20$6, [(openBlock(true), createElementBlock(Fragment, null, renderList(rows.value, (row) => {
 						return openBlock(), createElementBlock(Fragment, { key: row.key }, [createElementVNode("dt", null, toDisplayString(row.key), 1), createElementVNode("dd", { class: normalizeClass({ "ai-long": row.long }) }, toDisplayString(row.value), 3)], 64);
 					}), 128))])) : createCommentVNode("", true)
 				]),
-				createElementVNode("div", _hoisted_21$2, [
+				createElementVNode("div", _hoisted_21$5, [
 					createElementVNode("button", {
 						type: "button",
 						class: "ai-btn ai-ghost ai-sm",
@@ -6026,12 +6826,12 @@ var AiApproval_default = /* @__PURE__ */ defineComponent({
 						onClick: _cache[2] || (_cache[2] = ($event) => __props.ai.decide("approve"))
 					}, [createVNode(unref(Check)), createTextVNode(toDisplayString(unref(t)("approval.approve")), 1)], 512)
 				])
-			], 10, _hoisted_1$17);
+			], 10, _hoisted_1$20);
 		};
 	}
 });
 // src/components/AiMarkdown.vue?vue&type=script&setup=true&lang.ts
-var _hoisted_1$16 = ["innerHTML"];
+var _hoisted_1$19 = ["innerHTML"];
 var COPY_ICON = "<svg viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"2\" stroke-linecap=\"round\" stroke-linejoin=\"round\" aria-hidden=\"true\"><rect width=\"14\" height=\"14\" x=\"8\" y=\"8\" rx=\"2\" ry=\"2\"/><path d=\"M4 16c-1.1 0-2-.9-2-2V4c0-1.1.9-2 2-2h10c1.1 0 2 .9 2 2\"/></svg>";
 var CHECK_ICON = "<svg viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"2\" stroke-linecap=\"round\" stroke-linejoin=\"round\" aria-hidden=\"true\"><path d=\"M20 6 9 17l-5-5\"/></svg>";
 // src/components/AiMarkdown.vue
@@ -6137,17 +6937,17 @@ var AiMarkdown_default = /* @__PURE__ */ defineComponent({
 				class: normalizeClass(["ai-md", { "ai-streaming": __props.streaming }]),
 				onClick,
 				innerHTML: html.value
-			}, null, 10, _hoisted_1$16);
+			}, null, 10, _hoisted_1$19);
 		};
 	}
 });
 // src/components/AiRef.vue?vue&type=script&setup=true&lang.ts
-var _hoisted_1$15 = {
+var _hoisted_1$18 = {
 	type: "button",
 	class: "ai-chip ai-ref"
 };
-var _hoisted_2$14 = { class: "ai-truncate" };
-var _hoisted_3$13 = {
+var _hoisted_2$17 = { class: "ai-truncate" };
+var _hoisted_3$16 = {
 	key: 0,
 	class: "ai-ref-size"
 };
@@ -6157,18 +6957,18 @@ var AiRef_default = /* @__PURE__ */ defineComponent({
 	props: { item: {} },
 	setup(__props) {
 		return (_ctx, _cache) => {
-			return withDirectives((openBlock(), createElementBlock("button", _hoisted_1$15, [
+			return withDirectives((openBlock(), createElementBlock("button", _hoisted_1$18, [
 				(openBlock(), createBlock(resolveDynamicComponent(unref(chipIcon)(__props.item.icon, __props.item.uri)), { "aria-hidden": "true" })),
-				createElementVNode("span", _hoisted_2$14, toDisplayString(__props.item.label), 1),
-				unref(hasSize)(__props.item.size) ? (openBlock(), createElementBlock("span", _hoisted_3$13, toDisplayString(unref(sizeLabel)(__props.item.size)), 1)) : createCommentVNode("", true)
+				createElementVNode("span", _hoisted_2$17, toDisplayString(__props.item.label), 1),
+				unref(hasSize)(__props.item.size) ? (openBlock(), createElementBlock("span", _hoisted_3$16, toDisplayString(unref(sizeLabel)(__props.item.size)), 1)) : createCommentVNode("", true)
 			])), [[unref(vTooltip), __props.item.uri]]);
 		};
 	}
 });
 // src/components/AiReasoning.vue?vue&type=script&setup=true&lang.ts
-var _hoisted_1$14 = { class: "ai-reasoning" };
-var _hoisted_2$13 = ["aria-expanded"];
-var _hoisted_3$12 = {
+var _hoisted_1$17 = { class: "ai-reasoning" };
+var _hoisted_2$16 = ["aria-expanded"];
+var _hoisted_3$15 = {
 	key: 0,
 	class: "ai-truncate ai-reasoning-tail"
 };
@@ -6186,7 +6986,7 @@ var AiReasoning_default = /* @__PURE__ */ defineComponent({
 		const open = ref(false);
 		const lastLine = computed(() => (props.text.trim().split("\n").filter(Boolean).pop() ?? "").replace(/[*#`]+/g, "").trim());
 		return (_ctx, _cache) => {
-			return openBlock(), createElementBlock("div", _hoisted_1$14, [createElementVNode("button", {
+			return openBlock(), createElementBlock("div", _hoisted_1$17, [createElementVNode("button", {
 				type: "button",
 				class: "ai-reasoning-head",
 				"aria-expanded": open.value,
@@ -6194,8 +6994,8 @@ var AiReasoning_default = /* @__PURE__ */ defineComponent({
 			}, [
 				createVNode(unref(ChevronRight), { class: normalizeClass(["ai-chevron", { "ai-open": open.value }]) }, null, 8, ["class"]),
 				createElementVNode("span", null, toDisplayString(__props.streaming ? __props.t("reasoning.live") : __props.t("reasoning.done")), 1),
-				__props.streaming && !open.value ? (openBlock(), createElementBlock("span", _hoisted_3$12, toDisplayString(lastLine.value), 1)) : createCommentVNode("", true)
-			], 8, _hoisted_2$13), open.value ? (openBlock(), createBlock(AiMarkdown_default, {
+				__props.streaming && !open.value ? (openBlock(), createElementBlock("span", _hoisted_3$15, toDisplayString(lastLine.value), 1)) : createCommentVNode("", true)
+			], 8, _hoisted_2$16), open.value ? (openBlock(), createBlock(AiMarkdown_default, {
 				key: 0,
 				class: "ai-reasoning-body",
 				source: __props.text.trim(),
@@ -6210,50 +7010,50 @@ var AiReasoning_default = /* @__PURE__ */ defineComponent({
 	}
 });
 // src/components/AiToolCard.vue?vue&type=script&setup=true&lang.ts
-var _hoisted_1$13 = ["aria-expanded"];
-var _hoisted_2$12 = {
+var _hoisted_1$16 = ["aria-expanded"];
+var _hoisted_2$15 = {
 	key: 0,
 	class: "ai-spinner",
 	"aria-hidden": "true"
 };
-var _hoisted_3$11 = {
+var _hoisted_3$14 = {
 	key: 3,
 	class: "ai-tool-dot",
 	"aria-hidden": "true"
 };
-var _hoisted_4$11 = { class: "ai-tool-name" };
-var _hoisted_5$11 = { class: "ai-truncate ai-tool-summary" };
-var _hoisted_6$11 = {
+var _hoisted_4$14 = { class: "ai-tool-name" };
+var _hoisted_5$14 = { class: "ai-truncate ai-tool-summary" };
+var _hoisted_6$14 = {
 	key: 0,
 	class: "ai-tool-error ai-truncate"
 };
-var _hoisted_7$10 = {
+var _hoisted_7$13 = {
 	key: 1,
 	class: "ai-tool-preview ai-truncate"
 };
-var _hoisted_8$10 = {
+var _hoisted_8$13 = {
 	key: 2,
 	class: "ai-tool-extra"
 };
-var _hoisted_9$10 = ["onClick"];
-var _hoisted_10$9 = { class: "ai-truncate" };
-var _hoisted_11$9 = ["aria-label", "onClick"];
-var _hoisted_12$8 = ["src"];
-var _hoisted_13$8 = {
+var _hoisted_9$13 = ["onClick"];
+var _hoisted_10$12 = { class: "ai-truncate" };
+var _hoisted_11$12 = ["aria-label", "onClick"];
+var _hoisted_12$11 = ["src"];
+var _hoisted_13$11 = {
 	key: 3,
 	class: "ai-tool-body"
 };
-var _hoisted_14$7 = {
+var _hoisted_14$10 = {
 	key: 0,
 	class: "ai-tool-section"
 };
-var _hoisted_15$6 = { class: "ai-tool-section-title" };
-var _hoisted_16$6 = { class: "ai-args" };
-var _hoisted_17$6 = {
+var _hoisted_15$9 = { class: "ai-tool-section-title" };
+var _hoisted_16$8 = { class: "ai-args" };
+var _hoisted_17$8 = {
 	key: 1,
 	class: "ai-tool-section"
 };
-var _hoisted_18$4 = { class: "ai-tool-section-title" };
+var _hoisted_18$7 = { class: "ai-tool-section-title" };
 var PREVIEW_CHARS = 120;
 // src/components/AiToolCard.vue
 var AiToolCard_default = /* @__PURE__ */ defineComponent({
@@ -6313,25 +7113,25 @@ var AiToolCard_default = /* @__PURE__ */ defineComponent({
 					"aria-expanded": open.value,
 					onClick: _cache[0] || (_cache[0] = ($event) => open.value = !open.value)
 				}, [
-					busy.value ? (openBlock(), createElementBlock("span", _hoisted_2$12)) : __props.entry.status === "error" ? (openBlock(), createBlock(unref(TriangleAlert), {
+					busy.value ? (openBlock(), createElementBlock("span", _hoisted_2$15)) : __props.entry.status === "error" ? (openBlock(), createBlock(unref(TriangleAlert), {
 						key: 1,
 						class: "ai-tool-icon ai-danger-fg"
 					})) : __props.entry.status === "rejected" ? (openBlock(), createBlock(unref(Ban), {
 						key: 2,
 						class: "ai-tool-icon ai-warning-fg"
-					})) : (openBlock(), createElementBlock("span", _hoisted_3$11)),
-					createElementVNode("span", _hoisted_4$11, toDisplayString(label.value), 1),
-					createElementVNode("span", _hoisted_5$11, toDisplayString(summary.value), 1),
+					})) : (openBlock(), createElementBlock("span", _hoisted_3$14)),
+					createElementVNode("span", _hoisted_4$14, toDisplayString(label.value), 1),
+					createElementVNode("span", _hoisted_5$14, toDisplayString(summary.value), 1),
 					createVNode(unref(ChevronRight), { class: normalizeClass(["ai-chevron", { "ai-open": open.value }]) }, null, 8, ["class"])
-				], 8, _hoisted_1$13),
-				firstError.value && !open.value ? (openBlock(), createElementBlock("div", _hoisted_6$11, toDisplayString(firstError.value), 1)) : preview.value && !open.value ? (openBlock(), createElementBlock("div", _hoisted_7$10, toDisplayString(preview.value), 1)) : createCommentVNode("", true),
-				__props.entry.links?.length || images.value.length ? (openBlock(), createElementBlock("div", _hoisted_8$10, [(openBlock(true), createElementBlock(Fragment, null, renderList(__props.entry.links, (link) => {
+				], 8, _hoisted_1$16),
+				firstError.value && !open.value ? (openBlock(), createElementBlock("div", _hoisted_6$14, toDisplayString(firstError.value), 1)) : preview.value && !open.value ? (openBlock(), createElementBlock("div", _hoisted_7$13, toDisplayString(preview.value), 1)) : createCommentVNode("", true),
+				__props.entry.links?.length || images.value.length ? (openBlock(), createElementBlock("div", _hoisted_8$13, [(openBlock(true), createElementBlock(Fragment, null, renderList(__props.entry.links, (link) => {
 					return withDirectives((openBlock(), createElementBlock("button", {
 						key: link.uri,
 						type: "button",
 						class: "ai-chip",
 						onClick: ($event) => __props.ai.openResource(link.uri)
-					}, [(openBlock(), createBlock(resolveDynamicComponent(unref(chipIcon)(void 0, link.uri)))), createElementVNode("span", _hoisted_10$9, toDisplayString(link.title || link.name || link.uri), 1)], 8, _hoisted_9$10)), [[unref(vTooltip), link.uri]]);
+					}, [(openBlock(), createBlock(resolveDynamicComponent(unref(chipIcon)(void 0, link.uri)))), createElementVNode("span", _hoisted_10$12, toDisplayString(link.title || link.name || link.uri), 1)], 8, _hoisted_9$13)), [[unref(vTooltip), link.uri]]);
 				}), 128)), (openBlock(true), createElementBlock(Fragment, null, renderList(images.value, (image) => {
 					return withDirectives((openBlock(), createElementBlock("button", {
 						key: image.src,
@@ -6344,75 +7144,93 @@ var AiToolCard_default = /* @__PURE__ */ defineComponent({
 						class: normalizeClass(["ai-tool-image", { "ai-tool-image-large": generated.value }]),
 						alt: "",
 						loading: "lazy"
-					}, null, 10, _hoisted_12$8)], 8, _hoisted_11$9)), [[unref(vTooltip), unref(t)("tool.openImage")]]);
+					}, null, 10, _hoisted_12$11)], 8, _hoisted_11$12)), [[unref(vTooltip), unref(t)("tool.openImage")]]);
 				}), 128))])) : createCommentVNode("", true),
-				open.value ? (openBlock(), createElementBlock("div", _hoisted_13$8, [rows.value.length ? (openBlock(), createElementBlock("div", _hoisted_14$7, [createElementVNode("div", _hoisted_15$6, toDisplayString(unref(t)("tool.arguments")), 1), createElementVNode("dl", _hoisted_16$6, [(openBlock(true), createElementBlock(Fragment, null, renderList(rows.value, (row) => {
+				open.value ? (openBlock(), createElementBlock("div", _hoisted_13$11, [rows.value.length ? (openBlock(), createElementBlock("div", _hoisted_14$10, [createElementVNode("div", _hoisted_15$9, toDisplayString(unref(t)("tool.arguments")), 1), createElementVNode("dl", _hoisted_16$8, [(openBlock(true), createElementBlock(Fragment, null, renderList(rows.value, (row) => {
 					return openBlock(), createElementBlock(Fragment, { key: row.key }, [createElementVNode("dt", null, toDisplayString(row.key), 1), createElementVNode("dd", { class: normalizeClass({ "ai-long": row.long }) }, toDisplayString(row.value), 3)], 64);
-				}), 128))])])) : createCommentVNode("", true), __props.entry.content ? (openBlock(), createElementBlock("div", _hoisted_17$6, [createElementVNode("div", _hoisted_18$4, toDisplayString(unref(t)("tool.result")), 1), createElementVNode("pre", { class: normalizeClass(["ai-tool-result", { "ai-danger-fg": __props.entry.isError }]) }, toDisplayString(result.value), 3)])) : createCommentVNode("", true)])) : createCommentVNode("", true)
+				}), 128))])])) : createCommentVNode("", true), __props.entry.content ? (openBlock(), createElementBlock("div", _hoisted_17$8, [createElementVNode("div", _hoisted_18$7, toDisplayString(unref(t)("tool.result")), 1), createElementVNode("pre", { class: normalizeClass(["ai-tool-result", { "ai-danger-fg": __props.entry.isError }]) }, toDisplayString(result.value), 3)])) : createCommentVNode("", true)])) : createCommentVNode("", true)
 			], 2);
 		};
 	}
 });
 // src/components/AiChatLog.vue?vue&type=script&setup=true&lang.ts
-var _hoisted_1$12 = {
+var _hoisted_1$15 = {
 	key: 0,
 	class: "ai-log-center"
 };
-var _hoisted_2$11 = {
+var _hoisted_2$14 = {
 	key: 1,
 	class: "ai-log-center ai-empty"
 };
-var _hoisted_3$10 = { class: "ai-empty-mark" };
-var _hoisted_4$10 = {
+var _hoisted_3$13 = { class: "ai-empty-mark" };
+var _hoisted_4$13 = {
 	key: 2,
 	class: "ai-log-center ai-empty"
 };
-var _hoisted_5$10 = { class: "ai-empty-mark" };
-var _hoisted_6$10 = {
+var _hoisted_5$13 = { class: "ai-empty-mark" };
+var _hoisted_6$13 = {
 	key: 0,
 	class: "ai-suggestions"
 };
-var _hoisted_7$9 = ["onClick"];
-var _hoisted_8$9 = {
+var _hoisted_7$12 = ["onClick"];
+var _hoisted_8$12 = {
 	key: 3,
 	class: "ai-entries"
 };
-var _hoisted_9$9 = {
+var _hoisted_9$12 = {
 	key: 0,
 	class: "ai-user"
 };
-var _hoisted_10$8 = { class: "ai-bubble" };
-var _hoisted_11$8 = {
+var _hoisted_10$11 = { class: "ai-bubble" };
+var _hoisted_11$11 = {
 	key: 1,
 	class: "ai-assistant"
 };
-var _hoisted_12$7 = ["title"];
-var _hoisted_13$7 = {
+var _hoisted_12$10 = {
+	key: 2,
+	class: "ai-assistant-foot"
+};
+var _hoisted_13$10 = ["title"];
+var _hoisted_14$9 = [
+	"aria-label",
+	"aria-pressed",
+	"onClick"
+];
+var _hoisted_15$8 = {
+	key: 0,
+	class: "ai-spinner"
+};
+var _hoisted_16$7 = {
+	key: 3,
+	class: "ai-narrate-error",
+	role: "alert"
+};
+var _hoisted_17$7 = {
 	key: 2,
 	class: "ai-reminder"
 };
-var _hoisted_14$6 = { key: 3 };
-var _hoisted_15$5 = { key: 4 };
-var _hoisted_16$5 = {
+var _hoisted_18$6 = { key: 3 };
+var _hoisted_19$5 = { key: 4 };
+var _hoisted_20$5 = {
 	key: 4,
 	class: "ai-activity",
 	role: "status"
 };
-var _hoisted_17$5 = { class: "ai-truncate" };
-var _hoisted_18$3 = {
+var _hoisted_21$4 = { class: "ai-truncate" };
+var _hoisted_22$3 = {
 	key: 5,
 	class: "ai-error",
 	role: "alert"
 };
-var _hoisted_19$2 = {
+var _hoisted_23$2 = {
 	key: 0,
 	class: "ai-error-text"
 };
-var _hoisted_20$2 = {
+var _hoisted_24$2 = {
 	key: 1,
 	class: "ai-error-text"
 };
-var _hoisted_21$1 = {
+var _hoisted_25$2 = {
 	key: 0,
 	class: "ai-error-headline"
 };
@@ -6491,6 +7309,8 @@ var AiChatLog_default = /* @__PURE__ */ defineComponent({
 			scrollToEnd(true);
 		});
 		onMounted(() => scrollToEnd(true));
+		const narration = createNarrator(async (text, signal) => (await ai.synthesizeSpeech(text, { signal })).blob);
+		onBeforeUnmount(() => narration.stop());
 		__expose({ scrollToEnd: () => scrollToEnd(true) });
 		return (_ctx, _cache) => {
 			return openBlock(), createElementBlock("div", {
@@ -6501,8 +7321,8 @@ var AiChatLog_default = /* @__PURE__ */ defineComponent({
 				"aria-live": "polite",
 				onScrollPassive: onScroll
 			}, [
-				!unref(state).connectionsLoaded ? (openBlock(), createElementBlock("div", _hoisted_1$12, [..._cache[4] || (_cache[4] = [createElementVNode("span", { class: "ai-spinner" }, null, -1)])])) : !unref(ai).ready && !unref(state).entries.length ? (openBlock(), createElementBlock("div", _hoisted_2$11, [
-					createElementVNode("div", _hoisted_3$10, [createVNode(unref(Sparkles))]),
+				!unref(state).connectionsLoaded ? (openBlock(), createElementBlock("div", _hoisted_1$15, [..._cache[4] || (_cache[4] = [createElementVNode("span", { class: "ai-spinner" }, null, -1)])])) : !unref(ai).ready && !unref(state).entries.length ? (openBlock(), createElementBlock("div", _hoisted_2$14, [
+					createElementVNode("div", _hoisted_3$13, [createVNode(unref(Sparkles))]),
 					createElementVNode("p", null, toDisplayString(unref(state).connectionsError || unref(t)("notConnected")), 1),
 					unref(ai).options.openSettings ? (openBlock(), createElementBlock("button", {
 						key: 0,
@@ -6510,25 +7330,25 @@ var AiChatLog_default = /* @__PURE__ */ defineComponent({
 						class: "ai-btn ai-primary ai-sm",
 						onClick: _cache[0] || (_cache[0] = ($event) => unref(ai).options.openSettings())
 					}, [createVNode(unref(Settings)), createTextVNode(toDisplayString(unref(t)("connect")), 1)])) : createCommentVNode("", true)
-				])) : !unref(state).entries.length && !unref(state).running ? (openBlock(), createElementBlock("div", _hoisted_4$10, [renderSlot(_ctx.$slots, "empty", {}, () => [
-					createElementVNode("div", _hoisted_5$10, [createVNode(unref(Sparkles))]),
+				])) : !unref(state).entries.length && !unref(state).running ? (openBlock(), createElementBlock("div", _hoisted_4$13, [renderSlot(_ctx.$slots, "empty", {}, () => [
+					createElementVNode("div", _hoisted_5$13, [createVNode(unref(Sparkles))]),
 					createElementVNode("p", null, toDisplayString(unref(t)("empty")), 1),
-					unref(ai).suggestions.length ? (openBlock(), createElementBlock("div", _hoisted_6$10, [(openBlock(true), createElementBlock(Fragment, null, renderList(unref(ai).suggestions, (s) => {
+					unref(ai).suggestions.length ? (openBlock(), createElementBlock("div", _hoisted_6$13, [(openBlock(true), createElementBlock(Fragment, null, renderList(unref(ai).suggestions, (s) => {
 						return openBlock(), createElementBlock("button", {
 							key: s.label,
 							type: "button",
 							class: "ai-suggestion",
 							onClick: ($event) => suggest(s)
-						}, toDisplayString(s.label), 9, _hoisted_7$9);
+						}, toDisplayString(s.label), 9, _hoisted_7$12);
 					}), 128))])) : createCommentVNode("", true)
-				])])) : (openBlock(), createElementBlock("ol", _hoisted_8$9, [(openBlock(true), createElementBlock(Fragment, null, renderList(unref(state).entries, (e) => {
-					return openBlock(), createElementBlock(Fragment, { key: e.id }, [e.role === "user" ? (openBlock(), createElementBlock("li", _hoisted_9$9, [createElementVNode("div", _hoisted_10$8, [(openBlock(true), createElementBlock(Fragment, null, renderList(messageParts(e), (part, i) => {
+				])])) : (openBlock(), createElementBlock("ol", _hoisted_8$12, [(openBlock(true), createElementBlock(Fragment, null, renderList(unref(state).entries, (e) => {
+					return openBlock(), createElementBlock(Fragment, { key: e.id }, [e.role === "user" ? (openBlock(), createElementBlock("li", _hoisted_9$12, [createElementVNode("div", _hoisted_10$11, [(openBlock(true), createElementBlock(Fragment, null, renderList(messageParts(e), (part, i) => {
 						return openBlock(), createElementBlock(Fragment, { key: i }, [typeof part === "string" ? (openBlock(), createElementBlock(Fragment, { key: 0 }, [createTextVNode(toDisplayString(part), 1)], 64)) : (openBlock(), createBlock(AiRef_default, {
 							key: 1,
 							item: part,
 							onClick: ($event) => unref(ai).openResource(part.uri)
 						}, null, 8, ["item", "onClick"]))], 64);
-					}), 128))])])) : e.role === "assistant" && visible(e) ? (openBlock(), createElementBlock("li", _hoisted_11$8, [
+					}), 128))])])) : e.role === "assistant" && visible(e) ? (openBlock(), createElementBlock("li", _hoisted_11$11, [
 						e.reasoning ? (openBlock(), createBlock(AiReasoning_default, {
 							key: 0,
 							text: e.reasoning,
@@ -6551,34 +7371,42 @@ var AiChatLog_default = /* @__PURE__ */ defineComponent({
 							"streaming",
 							"ai"
 						])) : createCommentVNode("", true),
-						e.usage && !e.streaming && e.content ? (openBlock(), createElementBlock("div", {
-							key: 2,
+						!e.streaming && e.content && (e.usage || unref(ai).speechReady) ? (openBlock(), createElementBlock("div", _hoisted_12$10, [e.usage ? (openBlock(), createElementBlock("div", {
+							key: 0,
 							class: "ai-usage",
 							title: unref(t)("usageHint")
 						}, [(openBlock(true), createElementBlock(Fragment, null, renderList(unref(usageParts)(e.usage, unref(t), unref(ai).locale()), (part, i) => {
 							return openBlock(), createElementBlock("span", { key: i }, toDisplayString(part), 1);
-						}), 128))], 8, _hoisted_12$7)) : createCommentVNode("", true)
-					])) : e.role === "reminder" ? (openBlock(), createElementBlock("li", _hoisted_13$7, toDisplayString(unref(t)("reminder")), 1)) : e.role === "tool" && unref(state).approval && e.status === "awaiting" && unref(state).approval.toolCallId === e.toolCallId ? (openBlock(), createElementBlock("li", _hoisted_14$6, [createVNode(AiApproval_default, {
+						}), 128))], 8, _hoisted_13$10)) : createCommentVNode("", true), unref(ai).speechReady ? withDirectives((openBlock(), createElementBlock("button", {
+							key: 1,
+							"aria-label": unref(narration).playing === e.id ? unref(t)("stopNarration") : unref(t)("narrate"),
+							"aria-pressed": unref(narration).playing === e.id,
+							type: "button",
+							class: "ai-icon-btn ai-sm ai-narrate",
+							onClick: ($event) => unref(narration).toggle(e.id, unref(markdownText)(e.content))
+						}, [unref(narration).playing === e.id && unref(narration).loading ? (openBlock(), createElementBlock("span", _hoisted_15$8)) : unref(narration).playing === e.id ? (openBlock(), createBlock(unref(Square), { key: 1 })) : (openBlock(), createBlock(unref(Volume2), { key: 2 }))], 8, _hoisted_14$9)), [[unref(vTooltip), unref(narration).playing === e.id ? unref(t)("stopNarration") : unref(t)("narrate")]]) : createCommentVNode("", true)])) : createCommentVNode("", true),
+						unref(narration).error?.id === e.id ? (openBlock(), createElementBlock("p", _hoisted_16$7, toDisplayString(unref(t)("errors.playback", { message: unref(narration).error.message })), 1)) : createCommentVNode("", true)
+					])) : e.role === "reminder" ? (openBlock(), createElementBlock("li", _hoisted_17$7, toDisplayString(unref(t)("reminder")), 1)) : e.role === "tool" && unref(state).approval && e.status === "awaiting" && unref(state).approval.toolCallId === e.toolCallId ? (openBlock(), createElementBlock("li", _hoisted_18$6, [createVNode(AiApproval_default, {
 						approval: unref(state).approval,
 						ai: unref(ai)
-					}, null, 8, ["approval", "ai"])])) : e.role === "tool" ? (openBlock(), createElementBlock("li", _hoisted_15$5, [createVNode(AiToolCard_default, {
+					}, null, 8, ["approval", "ai"])])) : e.role === "tool" ? (openBlock(), createElementBlock("li", _hoisted_19$5, [createVNode(AiToolCard_default, {
 						entry: e,
 						ai: unref(ai)
 					}, null, 8, ["entry", "ai"])])) : createCommentVNode("", true)], 64);
 				}), 128))])),
-				unref(state).running && unref(state).activity.kind && !streamingVisible.value && !unref(state).approval ? (openBlock(), createElementBlock("div", _hoisted_16$5, [_cache[5] || (_cache[5] = createElementVNode("span", {
+				unref(state).running && unref(state).activity.kind && !streamingVisible.value && !unref(state).approval ? (openBlock(), createElementBlock("div", _hoisted_20$5, [_cache[5] || (_cache[5] = createElementVNode("span", {
 					class: "ai-pulse",
 					"aria-hidden": "true"
-				}, null, -1)), createElementVNode("span", _hoisted_17$5, toDisplayString(activityText.value), 1)])) : createCommentVNode("", true),
-				unref(state).error ? (openBlock(), createElementBlock("div", _hoisted_18$3, [
+				}, null, -1)), createElementVNode("span", _hoisted_21$4, toDisplayString(activityText.value), 1)])) : createCommentVNode("", true),
+				unref(state).error ? (openBlock(), createElementBlock("div", _hoisted_22$3, [
 					createVNode(unref(AlertCircle), { class: "ai-error-icon" }),
-					unref(state).error.failures?.length ? (openBlock(), createElementBlock("span", _hoisted_19$2, [(openBlock(true), createElementBlock(Fragment, null, renderList(unref(state).error.failures, (f) => {
+					unref(state).error.failures?.length ? (openBlock(), createElementBlock("span", _hoisted_23$2, [(openBlock(true), createElementBlock(Fragment, null, renderList(unref(state).error.failures, (f) => {
 						return withDirectives((openBlock(), createElementBlock("span", {
 							key: f.id,
 							class: "ai-failure",
 							tabindex: "0"
 						}, [createTextVNode(toDisplayString(unref(t)("errors.tools", { name: f.name })), 1)])), [[unref(vTooltip), f.error]]);
-					}), 128))])) : (openBlock(), createElementBlock("span", _hoisted_20$2, [errorHeadline.value ? (openBlock(), createElementBlock("strong", _hoisted_21$1, toDisplayString(errorHeadline.value), 1)) : createCommentVNode("", true), createTextVNode(" " + toDisplayString(unref(state).error.message), 1)])),
+					}), 128))])) : (openBlock(), createElementBlock("span", _hoisted_24$2, [errorHeadline.value ? (openBlock(), createElementBlock("strong", _hoisted_25$2, toDisplayString(errorHeadline.value), 1)) : createCommentVNode("", true), createTextVNode(" " + toDisplayString(unref(state).error.message), 1)])),
 					unref(state).error.kind === "auth" && unref(ai).options.openSettings ? withDirectives((openBlock(), createElementBlock("button", {
 						key: 2,
 						type: "button",
@@ -6793,15 +7621,15 @@ function rangeAtPoint(root, x, y) {
 	return range && root.contains(range.startContainer) ? range : null;
 }
 // src/components/AiPlan.vue?vue&type=script&setup=true&lang.ts
-var _hoisted_1$11 = { class: "ai-plan" };
-var _hoisted_2$10 = ["aria-expanded"];
-var _hoisted_3$9 = { class: "ai-plan-title" };
-var _hoisted_4$9 = { class: "ai-plan-progress" };
-var _hoisted_5$9 = {
+var _hoisted_1$14 = { class: "ai-plan" };
+var _hoisted_2$13 = ["aria-expanded"];
+var _hoisted_3$12 = { class: "ai-plan-title" };
+var _hoisted_4$12 = { class: "ai-plan-progress" };
+var _hoisted_5$12 = {
 	key: 0,
 	class: "ai-truncate ai-plan-active"
 };
-var _hoisted_6$9 = {
+var _hoisted_6$12 = {
 	key: 0,
 	class: "ai-plan-steps"
 };
@@ -6824,20 +7652,20 @@ var AiPlan_default = /* @__PURE__ */ defineComponent({
 			dropped: CircleSlash
 		};
 		return (_ctx, _cache) => {
-			return openBlock(), createElementBlock("div", _hoisted_1$11, [createElementVNode("button", {
+			return openBlock(), createElementBlock("div", _hoisted_1$14, [createElementVNode("button", {
 				type: "button",
 				class: "ai-plan-head",
 				"aria-expanded": open.value,
 				onClick: _cache[0] || (_cache[0] = ($event) => open.value = !open.value)
 			}, [
 				createVNode(unref(ChevronRight), { class: normalizeClass(["ai-chevron", { "ai-open": open.value }]) }, null, 8, ["class"]),
-				createElementVNode("span", _hoisted_3$9, toDisplayString(__props.t("plan.title")), 1),
-				createElementVNode("span", _hoisted_4$9, toDisplayString(__props.t("plan.progress", {
+				createElementVNode("span", _hoisted_3$12, toDisplayString(__props.t("plan.title")), 1),
+				createElementVNode("span", _hoisted_4$12, toDisplayString(__props.t("plan.progress", {
 					done: done.value,
 					total: __props.plan.length
 				})), 1),
-				!open.value && active.value ? (openBlock(), createElementBlock("span", _hoisted_5$9, toDisplayString(active.value.text), 1)) : createCommentVNode("", true)
-			], 8, _hoisted_2$10), open.value ? (openBlock(), createElementBlock("ol", _hoisted_6$9, [(openBlock(true), createElementBlock(Fragment, null, renderList(__props.plan, (s, i) => {
+				!open.value && active.value ? (openBlock(), createElementBlock("span", _hoisted_5$12, toDisplayString(active.value.text), 1)) : createCommentVNode("", true)
+			], 8, _hoisted_2$13), open.value ? (openBlock(), createElementBlock("ol", _hoisted_6$12, [(openBlock(true), createElementBlock(Fragment, null, renderList(__props.plan, (s, i) => {
 				return openBlock(), createElementBlock("li", {
 					key: i,
 					class: normalizeClass(`ai-step-${s.status}`)
@@ -6847,7 +7675,7 @@ var AiPlan_default = /* @__PURE__ */ defineComponent({
 	}
 });
 // src/components/AiPopover.vue?vue&type=script&setup=true&lang.ts
-var _hoisted_1$10 = ["aria-label"];
+var _hoisted_1$13 = ["aria-label"];
 // src/components/AiPopover.vue
 var AiPopover_default = /* @__PURE__ */ defineComponent({
 	__name: "AiPopover",
@@ -6942,41 +7770,41 @@ var AiPopover_default = /* @__PURE__ */ defineComponent({
 					top: "0px"
 				}),
 				onKeydown: onKey
-			}, [renderSlot(_ctx.$slots, "default")], 44, _hoisted_1$10)) : createCommentVNode("", true)]);
+			}, [renderSlot(_ctx.$slots, "default")], 44, _hoisted_1$13)) : createCommentVNode("", true)]);
 		};
 	}
 });
 // src/components/AiResourcePicker.vue?vue&type=script&setup=true&lang.ts
-var _hoisted_1$9 = {
+var _hoisted_1$12 = {
 	key: 0,
 	class: "ai-menu-label"
 };
-var _hoisted_2$9 = [
+var _hoisted_2$12 = [
 	"data-active",
 	"aria-selected",
 	"onClick",
 	"onPointerenter"
 ];
-var _hoisted_3$8 = { class: "ai-picker-text" };
-var _hoisted_4$8 = { class: "ai-truncate" };
-var _hoisted_5$8 = {
+var _hoisted_3$11 = { class: "ai-picker-text" };
+var _hoisted_4$11 = { class: "ai-truncate" };
+var _hoisted_5$11 = {
 	key: 0,
 	class: "ai-truncate ai-picker-uri"
 };
-var _hoisted_6$8 = {
+var _hoisted_6$11 = {
 	key: 0,
 	class: "ai-picker-empty",
 	role: "alert"
 };
-var _hoisted_7$8 = {
+var _hoisted_7$11 = {
 	key: 1,
 	class: "ai-picker-empty"
 };
-var _hoisted_8$8 = {
+var _hoisted_8$11 = {
 	key: 0,
 	class: "ai-spinner"
 };
-var _hoisted_9$8 = { key: 1 };
+var _hoisted_9$11 = { key: 1 };
 // src/components/AiResourcePicker.vue
 var AiResourcePicker_default = /* @__PURE__ */ defineComponent({
 	__name: "AiResourcePicker",
@@ -7113,7 +7941,7 @@ var AiResourcePicker_default = /* @__PURE__ */ defineComponent({
 					class: "ai-picker",
 					role: "listbox"
 				}, [(openBlock(true), createElementBlock(Fragment, null, renderList(flat.value, (item, i) => {
-					return openBlock(), createElementBlock(Fragment, { key: item.uri }, [showLabel(i) ? (openBlock(), createElementBlock("div", _hoisted_1$9, toDisplayString(unref(t)(labels[item.group])), 1)) : createCommentVNode("", true), createElementVNode("button", {
+					return openBlock(), createElementBlock(Fragment, { key: item.uri }, [showLabel(i) ? (openBlock(), createElementBlock("div", _hoisted_1$12, toDisplayString(unref(t)(labels[item.group])), 1)) : createCommentVNode("", true), createElementVNode("button", {
 						type: "button",
 						role: "option",
 						class: "ai-menu-item",
@@ -7122,12 +7950,12 @@ var AiResourcePicker_default = /* @__PURE__ */ defineComponent({
 						onPointerdown: _cache[0] || (_cache[0] = withModifiers(() => {}, ["prevent"])),
 						onClick: ($event) => pick(item),
 						onPointerenter: ($event) => active.value = i
-					}, [(openBlock(), createBlock(resolveDynamicComponent(item === typed.value ? unref(Link2) : unref(chipIcon)(item.icon, item.uri)))), createElementVNode("span", _hoisted_3$8, [createElementVNode("span", _hoisted_4$8, toDisplayString(item === typed.value ? unref(t)("picker.uri", { uri: item.uri }) : item.label), 1), item !== typed.value ? (openBlock(), createElementBlock("span", _hoisted_5$8, toDisplayString(item.description || item.uri), 1)) : createCommentVNode("", true)])], 40, _hoisted_2$9)], 64);
-				}), 128)), failed.value ? (openBlock(), createElementBlock("div", _hoisted_6$8, [createElementVNode("span", null, toDisplayString(unref(t)("picker.error")), 1), createElementVNode("button", {
+					}, [(openBlock(), createBlock(resolveDynamicComponent(item === typed.value ? unref(Link2) : unref(chipIcon)(item.icon, item.uri)))), createElementVNode("span", _hoisted_3$11, [createElementVNode("span", _hoisted_4$11, toDisplayString(item === typed.value ? unref(t)("picker.uri", { uri: item.uri }) : item.label), 1), item !== typed.value ? (openBlock(), createElementBlock("span", _hoisted_5$11, toDisplayString(item.description || item.uri), 1)) : createCommentVNode("", true)])], 40, _hoisted_2$12)], 64);
+				}), 128)), failed.value ? (openBlock(), createElementBlock("div", _hoisted_6$11, [createElementVNode("span", null, toDisplayString(unref(t)("picker.error")), 1), createElementVNode("button", {
 					type: "button",
 					class: "ai-btn ai-ghost ai-sm",
 					onClick: load
-				}, toDisplayString(unref(t)("retry")), 1)])) : !flat.value.length ? (openBlock(), createElementBlock("div", _hoisted_7$8, [loading.value ? (openBlock(), createElementBlock("span", _hoisted_8$8)) : (openBlock(), createElementBlock("span", _hoisted_9$8, toDisplayString(unref(t)("picker.empty")), 1))])) : createCommentVNode("", true)], 512)]),
+				}, toDisplayString(unref(t)("retry")), 1)])) : !flat.value.length ? (openBlock(), createElementBlock("div", _hoisted_7$11, [loading.value ? (openBlock(), createElementBlock("span", _hoisted_8$11)) : (openBlock(), createElementBlock("span", _hoisted_9$11, toDisplayString(unref(t)("picker.empty")), 1))])) : createCommentVNode("", true)], 512)]),
 				_: 1
 			}, 8, [
 				"open",
@@ -7139,8 +7967,12 @@ var AiResourcePicker_default = /* @__PURE__ */ defineComponent({
 	}
 });
 // src/components/AiSwitch.vue?vue&type=script&setup=true&lang.ts
-var _hoisted_1$8 = ["disabled", "aria-checked"];
-var _hoisted_2$8 = {
+var _hoisted_1$11 = [
+	"disabled",
+	"aria-checked",
+	"aria-label"
+];
+var _hoisted_2$11 = {
 	key: 0,
 	class: "ai-switch-label"
 };
@@ -7149,7 +7981,8 @@ var AiSwitch_default = /* @__PURE__ */ defineComponent({
 	__name: "AiSwitch",
 	props: /*@__PURE__*/ mergeModels({
 		label: {},
-		disabled: { type: Boolean }
+		disabled: { type: Boolean },
+		ariaLabel: {}
 	}, {
 		"modelValue": {
 			type: Boolean,
@@ -7167,54 +8000,55 @@ var AiSwitch_default = /* @__PURE__ */ defineComponent({
 					type: "checkbox",
 					role: "switch",
 					disabled: __props.disabled,
-					"aria-checked": model.value
-				}, null, 8, _hoisted_1$8), [[vModelCheckbox, model.value]]),
+					"aria-checked": model.value,
+					"aria-label": __props.ariaLabel
+				}, null, 8, _hoisted_1$11), [[vModelCheckbox, model.value]]),
 				_cache[1] || (_cache[1] = createElementVNode("span", {
 					class: "ai-switch-track",
 					"aria-hidden": "true"
 				}, null, -1)),
-				__props.label || _ctx.$slots.default ? (openBlock(), createElementBlock("span", _hoisted_2$8, [renderSlot(_ctx.$slots, "default", {}, () => [createTextVNode(toDisplayString(__props.label), 1)])])) : createCommentVNode("", true)
+				__props.label || _ctx.$slots.default ? (openBlock(), createElementBlock("span", _hoisted_2$11, [renderSlot(_ctx.$slots, "default", {}, () => [createTextVNode(toDisplayString(__props.label), 1)])])) : createCommentVNode("", true)
 			], 2);
 		};
 	}
 });
 // src/components/AiComposer.vue?vue&type=script&setup=true&lang.ts
-var _hoisted_1$7 = {
+var _hoisted_1$10 = {
 	key: 0,
 	class: "ai-allowed",
 	role: "note"
 };
-var _hoisted_2$7 = { class: "ai-allowed-text" };
-var _hoisted_3$7 = {
+var _hoisted_2$10 = { class: "ai-allowed-text" };
+var _hoisted_3$10 = {
 	key: 1,
 	class: "ai-composer-top"
 };
-var _hoisted_4$7 = {
+var _hoisted_4$10 = {
 	key: 1,
 	class: "ai-attach-error"
 };
-var _hoisted_5$7 = {
+var _hoisted_5$10 = {
 	key: 2,
 	class: "ai-paste-notice",
 	role: "status"
 };
-var _hoisted_6$7 = [
+var _hoisted_6$10 = [
 	"aria-label",
 	"aria-placeholder",
 	"aria-disabled",
 	"data-placeholder",
 	"contenteditable"
 ];
-var _hoisted_7$7 = { class: "ai-input-row" };
-var _hoisted_8$7 = ["disabled"];
-var _hoisted_9$7 = ["aria-pressed", "disabled"];
-var _hoisted_10$7 = ["onClick"];
-var _hoisted_11$7 = {
+var _hoisted_7$10 = { class: "ai-input-row" };
+var _hoisted_8$10 = ["disabled"];
+var _hoisted_9$10 = ["aria-pressed", "disabled"];
+var _hoisted_10$10 = ["onClick"];
+var _hoisted_11$10 = {
 	key: 0,
 	class: "ai-token-total"
 };
-var _hoisted_12$6 = { class: "ai-truncate" };
-var _hoisted_13$6 = ["aria-label", "disabled"];
+var _hoisted_12$9 = { class: "ai-truncate" };
+var _hoisted_13$9 = ["aria-label", "disabled"];
 // src/components/AiComposer.vue
 var AiComposer_default = /* @__PURE__ */ defineComponent({
 	__name: "AiComposer",
@@ -7587,23 +8421,23 @@ var AiComposer_default = /* @__PURE__ */ defineComponent({
 				onDragover: _cache[10] || (_cache[10] = withModifiers(() => {}, ["prevent"])),
 				onDrop
 			}, [
-				allowedTools.value ? (openBlock(), createElementBlock("div", _hoisted_1$7, [
+				allowedTools.value ? (openBlock(), createElementBlock("div", _hoisted_1$10, [
 					createVNode(unref(ShieldCheck), { class: "ai-allowed-icon" }),
-					createElementVNode("span", _hoisted_2$7, toDisplayString(unref(t)("allowedTools", { tools: allowedTools.value })), 1),
+					createElementVNode("span", _hoisted_2$10, toDisplayString(unref(t)("allowedTools", { tools: allowedTools.value })), 1),
 					createElementVNode("button", {
 						type: "button",
 						class: "ai-btn ai-ghost ai-sm",
 						onClick: _cache[0] || (_cache[0] = ($event) => unref(ai).resetAllowedTools())
 					}, toDisplayString(unref(t)("resetAllowedTools")), 1)
 				])) : createCommentVNode("", true),
-				plan.value || unref(state).attachError || pasteNotice.value ? (openBlock(), createElementBlock("div", _hoisted_3$7, [
+				plan.value || unref(state).attachError || pasteNotice.value ? (openBlock(), createElementBlock("div", _hoisted_3$10, [
 					plan.value ? (openBlock(), createBlock(AiPlan_default, {
 						key: 0,
 						plan: plan.value,
 						t: unref(t)
 					}, null, 8, ["plan", "t"])) : createCommentVNode("", true),
-					unref(state).attachError ? (openBlock(), createElementBlock("div", _hoisted_4$7, toDisplayString(unref(state).attachError), 1)) : createCommentVNode("", true),
-					pasteNotice.value ? (openBlock(), createElementBlock("div", _hoisted_5$7, toDisplayString(unref(t)("pastedNotice")), 1)) : createCommentVNode("", true)
+					unref(state).attachError ? (openBlock(), createElementBlock("div", _hoisted_4$10, toDisplayString(unref(state).attachError), 1)) : createCommentVNode("", true),
+					pasteNotice.value ? (openBlock(), createElementBlock("div", _hoisted_5$10, toDisplayString(unref(t)("pastedNotice")), 1)) : createCommentVNode("", true)
 				])) : createCommentVNode("", true),
 				createElementVNode("div", {
 					ref_key: "box",
@@ -7633,20 +8467,20 @@ var AiComposer_default = /* @__PURE__ */ defineComponent({
 					onDragstart: _cache[4] || (_cache[4] = withModifiers(() => {}, ["prevent"])),
 					onPointerover: onPointerOver,
 					onPointerout: onPointerOut
-				}, null, 42, _hoisted_6$7), createElementVNode("div", _hoisted_7$7, [
+				}, null, 42, _hoisted_6$10), createElementVNode("div", _hoisted_7$10, [
 					withDirectives((openBlock(), createElementBlock("button", {
 						type: "button",
 						class: "ai-icon-btn ai-sm",
 						disabled: !unref(ai).ready,
 						onClick: _cache[5] || (_cache[5] = ($event) => files.value?.click())
-					}, [createVNode(unref(Paperclip))], 8, _hoisted_8$7)), [[unref(vTooltip), unref(t)("attach")]]),
+					}, [createVNode(unref(Paperclip))], 8, _hoisted_8$10)), [[unref(vTooltip), unref(t)("attach")]]),
 					withDirectives((openBlock(), createElementBlock("button", {
 						type: "button",
 						class: "ai-icon-btn ai-sm",
 						"aria-pressed": pickerOpen.value,
 						disabled: !unref(ai).ready,
 						onClick: openPicker
-					}, [createVNode(unref(AtSign))], 8, _hoisted_9$7)), [[unref(vTooltip), unref(t)("mention")]]),
+					}, [createVNode(unref(AtSign))], 8, _hoisted_9$10)), [[unref(vTooltip), unref(t)("mention")]]),
 					(openBlock(true), createElementBlock(Fragment, null, renderList(context.value, (c) => {
 						return openBlock(), createElementBlock("span", {
 							key: c.uri,
@@ -7658,9 +8492,9 @@ var AiComposer_default = /* @__PURE__ */ defineComponent({
 							type: "button",
 							class: "ai-context-remove",
 							onClick: ($event) => unref(ai).detach(c.uri)
-						}, [createVNode(unref(X))], 8, _hoisted_10$7)), [[unref(vTooltip), unref(t)("remove")]])]);
+						}, [createVNode(unref(X))], 8, _hoisted_10$10)), [[unref(vTooltip), unref(t)("remove")]])]);
 					}), 128)),
-					tokenTotal.value ? withDirectives((openBlock(), createElementBlock("span", _hoisted_11$7, [createTextVNode(toDisplayString(unref(t)("tokenTotal", { count: unref(compactNumber)(tokenTotal.value, unref(ai).locale()) })), 1)])), [[unref(vTooltip), unref(usageText)(tokenUsage.value, unref(t), unref(ai).locale())]]) : createCommentVNode("", true),
+					tokenTotal.value ? withDirectives((openBlock(), createElementBlock("span", _hoisted_11$10, [createTextVNode(toDisplayString(unref(t)("tokenTotal", { count: unref(compactNumber)(tokenTotal.value, unref(ai).locale()) })), 1)])), [[unref(vTooltip), unref(usageText)(tokenUsage.value, unref(t), unref(ai).locale())]]) : createCommentVNode("", true),
 					_cache[11] || (_cache[11] = createElementVNode("span", { class: "ai-spacer" }, null, -1)),
 					withDirectives((openBlock(), createBlock(AiSwitch_default, {
 						modelValue: chatAuto.value,
@@ -7668,7 +8502,7 @@ var AiComposer_default = /* @__PURE__ */ defineComponent({
 						class: "ai-auto",
 						disabled: unref(state).preferences.autoApproveWrites
 					}, {
-						default: withCtx(() => [createElementVNode("span", _hoisted_12$6, toDisplayString(unref(t)("autoApprove")), 1)]),
+						default: withCtx(() => [createElementVNode("span", _hoisted_12$9, toDisplayString(unref(t)("autoApprove")), 1)]),
 						_: 1
 					}, 8, ["modelValue", "disabled"])), [[unref(vTooltip), unref(t)("autoApproveHint")]]),
 					unref(state).running ? withDirectives((openBlock(), createElementBlock("button", {
@@ -7685,7 +8519,7 @@ var AiComposer_default = /* @__PURE__ */ defineComponent({
 						type: "submit",
 						class: "ai-send",
 						disabled: !canSend.value
-					}, [createVNode(unref(ArrowUp))], 8, _hoisted_13$6)), [[unref(vTooltip), {
+					}, [createVNode(unref(ArrowUp))], 8, _hoisted_13$9)), [[unref(vTooltip), {
 						text: unref(t)("sendHint"),
 						keys: "Enter"
 					}]])
@@ -7720,35 +8554,35 @@ var AiComposer_default = /* @__PURE__ */ defineComponent({
 	}
 });
 // src/components/AiHistory.vue?vue&type=script&setup=true&lang.ts
-var _hoisted_1$6 = { class: "ai-history" };
-var _hoisted_2$6 = { class: "ai-history-search" };
-var _hoisted_3$6 = ["placeholder", "aria-label"];
-var _hoisted_4$6 = {
+var _hoisted_1$9 = { class: "ai-history" };
+var _hoisted_2$9 = { class: "ai-history-search" };
+var _hoisted_3$9 = ["placeholder", "aria-label"];
+var _hoisted_4$9 = {
 	key: 0,
 	class: "ai-history-list"
 };
-var _hoisted_5$6 = ["aria-label", "onKeydown"];
-var _hoisted_6$6 = { class: "ai-history-title ai-truncate" };
-var _hoisted_7$6 = ["onClick"];
-var _hoisted_8$6 = ["onClick"];
-var _hoisted_9$6 = { class: "ai-history-title ai-truncate" };
-var _hoisted_10$6 = { class: "ai-history-date" };
-var _hoisted_11$6 = ["onClick"];
-var _hoisted_12$5 = ["onClick"];
-var _hoisted_13$5 = ["onClick"];
-var _hoisted_14$5 = {
+var _hoisted_5$9 = ["aria-label", "onKeydown"];
+var _hoisted_6$9 = { class: "ai-history-title ai-truncate" };
+var _hoisted_7$9 = ["onClick"];
+var _hoisted_8$9 = ["onClick"];
+var _hoisted_9$9 = { class: "ai-history-title ai-truncate" };
+var _hoisted_10$9 = { class: "ai-history-date" };
+var _hoisted_11$9 = ["onClick"];
+var _hoisted_12$8 = ["onClick"];
+var _hoisted_13$8 = ["onClick"];
+var _hoisted_14$8 = {
 	key: 1,
 	class: "ai-history-empty"
 };
-var _hoisted_15$4 = {
+var _hoisted_15$7 = {
 	key: 2,
 	class: "ai-history-error"
 };
-var _hoisted_16$4 = {
+var _hoisted_16$6 = {
 	key: 3,
 	class: "ai-history-footer"
 };
-var _hoisted_17$4 = { class: "ai-truncate" };
+var _hoisted_17$6 = { class: "ai-truncate" };
 // src/components/AiHistory.vue
 var AiHistory_default = /* @__PURE__ */ defineComponent({
 	__name: "AiHistory",
@@ -7835,15 +8669,15 @@ var AiHistory_default = /* @__PURE__ */ defineComponent({
 		}
 		onMounted(() => void ai.loadHistory());
 		return (_ctx, _cache) => {
-			return openBlock(), createElementBlock("div", _hoisted_1$6, [
-				createElementVNode("label", _hoisted_2$6, [createVNode(unref(Search)), withDirectives(createElementVNode("input", {
+			return openBlock(), createElementBlock("div", _hoisted_1$9, [
+				createElementVNode("label", _hoisted_2$9, [createVNode(unref(Search)), withDirectives(createElementVNode("input", {
 					"onUpdate:modelValue": _cache[0] || (_cache[0] = ($event) => query.value = $event),
 					class: "ai-history-input",
 					type: "search",
 					placeholder: unref(t)("historyView.search"),
 					"aria-label": unref(t)("historyView.search")
-				}, null, 8, _hoisted_3$6), [[vModelText, query.value]])]),
-				items.value.length ? (openBlock(), createElementBlock("ul", _hoisted_4$6, [(openBlock(true), createElementBlock(Fragment, null, renderList(items.value, (h) => {
+				}, null, 8, _hoisted_3$9), [[vModelText, query.value]])]),
+				items.value.length ? (openBlock(), createElementBlock("ul", _hoisted_4$9, [(openBlock(true), createElementBlock(Fragment, null, renderList(items.value, (h) => {
 					return openBlock(), createElementBlock("li", {
 						key: h.id,
 						class: normalizeClass(["ai-history-item", { "ai-current": h.id === unref(state).conversationId }])
@@ -7855,17 +8689,17 @@ var AiHistory_default = /* @__PURE__ */ defineComponent({
 						class: "ai-input",
 						"aria-label": unref(t)("historyView.rename"),
 						onKeydown: [withKeys(withModifiers(saveRename, ["prevent"]), ["enter"]), _cache[2] || (_cache[2] = withKeys(withModifiers(($event) => editing.value = null, ["stop"]), ["esc"]))]
-					}, null, 40, _hoisted_5$6), [[vModelText, editTitle.value]]), withDirectives((openBlock(), createElementBlock("button", {
+					}, null, 40, _hoisted_5$9), [[vModelText, editTitle.value]]), withDirectives((openBlock(), createElementBlock("button", {
 						type: "button",
 						class: "ai-icon-btn ai-sm",
 						onClick: saveRename
 					}, [createVNode(unref(Check))])), [[unref(vTooltip), unref(t)("historyView.rename")]])], 64)) : confirming.value === h.id ? (openBlock(), createElementBlock(Fragment, { key: 1 }, [
-						createElementVNode("span", _hoisted_6$6, toDisplayString(unref(t)("historyView.deleteConfirm")), 1),
+						createElementVNode("span", _hoisted_6$9, toDisplayString(unref(t)("historyView.deleteConfirm")), 1),
 						createElementVNode("button", {
 							type: "button",
 							class: "ai-btn ai-sm ai-danger",
 							onClick: ($event) => remove(h.id)
-						}, [createVNode(unref(Trash2)), createTextVNode(toDisplayString(unref(t)("historyView.delete")), 1)], 8, _hoisted_7$6),
+						}, [createVNode(unref(Trash2)), createTextVNode(toDisplayString(unref(t)("historyView.delete")), 1)], 8, _hoisted_7$9),
 						withDirectives((openBlock(), createElementBlock("button", {
 							type: "button",
 							class: "ai-icon-btn ai-sm",
@@ -7876,27 +8710,27 @@ var AiHistory_default = /* @__PURE__ */ defineComponent({
 							type: "button",
 							class: "ai-history-open",
 							onClick: ($event) => open(h.id)
-						}, [createElementVNode("span", _hoisted_9$6, toDisplayString(h.title || unref(t)("historyView.untitled")), 1), createElementVNode("span", _hoisted_10$6, toDisplayString(h.id === unref(state).conversationId ? unref(t)("historyView.current") : format(h.updatedAt)), 1)], 8, _hoisted_8$6),
+						}, [createElementVNode("span", _hoisted_9$9, toDisplayString(h.title || unref(t)("historyView.untitled")), 1), createElementVNode("span", _hoisted_10$9, toDisplayString(h.id === unref(state).conversationId ? unref(t)("historyView.current") : format(h.updatedAt)), 1)], 8, _hoisted_8$9),
 						withDirectives((openBlock(), createElementBlock("button", {
 							type: "button",
 							class: "ai-icon-btn ai-sm ai-history-action",
 							onClick: ($event) => download(h.id)
-						}, [createVNode(unref(FileDown))], 8, _hoisted_11$6)), [[unref(vTooltip), unref(t)("historyView.export")]]),
+						}, [createVNode(unref(FileDown))], 8, _hoisted_11$9)), [[unref(vTooltip), unref(t)("historyView.export")]]),
 						withDirectives((openBlock(), createElementBlock("button", {
 							type: "button",
 							class: "ai-icon-btn ai-sm ai-history-action",
 							onClick: ($event) => rename(h.id, h.title)
-						}, [createVNode(unref(Pencil))], 8, _hoisted_12$5)), [[unref(vTooltip), unref(t)("historyView.rename")]]),
+						}, [createVNode(unref(Pencil))], 8, _hoisted_12$8)), [[unref(vTooltip), unref(t)("historyView.rename")]]),
 						withDirectives((openBlock(), createElementBlock("button", {
 							type: "button",
 							class: "ai-icon-btn ai-sm ai-history-action",
 							onClick: ($event) => confirming.value = h.id
-						}, [createVNode(unref(Trash2))], 8, _hoisted_13$5)), [[unref(vTooltip), unref(t)("historyView.delete")]])
+						}, [createVNode(unref(Trash2))], 8, _hoisted_13$8)), [[unref(vTooltip), unref(t)("historyView.delete")]])
 					], 64))], 2);
-				}), 128))])) : (openBlock(), createElementBlock("p", _hoisted_14$5, toDisplayString(unref(state).history.length ? unref(t)("historyView.noMatch") : unref(t)("historyView.empty")), 1)),
-				exportError.value ? (openBlock(), createElementBlock("p", _hoisted_15$4, toDisplayString(exportError.value), 1)) : createCommentVNode("", true),
-				unref(state).history.length ? (openBlock(), createElementBlock("div", _hoisted_16$4, [confirmingAll.value ? (openBlock(), createElementBlock(Fragment, { key: 0 }, [
-					createElementVNode("span", _hoisted_17$4, toDisplayString(unref(t)("historyView.deleteAllConfirm")), 1),
+				}), 128))])) : (openBlock(), createElementBlock("p", _hoisted_14$8, toDisplayString(unref(state).history.length ? unref(t)("historyView.noMatch") : unref(t)("historyView.empty")), 1)),
+				exportError.value ? (openBlock(), createElementBlock("p", _hoisted_15$7, toDisplayString(exportError.value), 1)) : createCommentVNode("", true),
+				unref(state).history.length ? (openBlock(), createElementBlock("div", _hoisted_16$6, [confirmingAll.value ? (openBlock(), createElementBlock(Fragment, { key: 0 }, [
+					createElementVNode("span", _hoisted_17$6, toDisplayString(unref(t)("historyView.deleteAllConfirm")), 1),
 					createElementVNode("button", {
 						type: "button",
 						class: "ai-btn ai-sm ai-danger",
@@ -7918,39 +8752,39 @@ var AiHistory_default = /* @__PURE__ */ defineComponent({
 	}
 });
 // src/components/AiModelSwitch.vue?vue&type=script&setup=true&lang.ts
-var _hoisted_1$5 = [
+var _hoisted_1$8 = [
 	"aria-label",
 	"aria-expanded",
 	"disabled"
 ];
-var _hoisted_2$5 = { class: "ai-truncate ai-model-name" };
-var _hoisted_3$5 = {
+var _hoisted_2$8 = { class: "ai-truncate ai-model-name" };
+var _hoisted_3$8 = {
 	key: 0,
 	class: "ai-model-tabs"
 };
-var _hoisted_4$5 = ["aria-pressed", "onClick"];
-var _hoisted_5$5 = { class: "ai-model-search" };
-var _hoisted_6$5 = ["placeholder", "aria-label"];
-var _hoisted_7$5 = {
+var _hoisted_4$8 = ["aria-pressed", "onClick"];
+var _hoisted_5$8 = { class: "ai-model-search" };
+var _hoisted_6$8 = ["placeholder", "aria-label"];
+var _hoisted_7$8 = {
 	class: "ai-model-list",
 	role: "listbox"
 };
-var _hoisted_8$5 = {
+var _hoisted_8$8 = {
 	key: 0,
 	class: "ai-picker-empty"
 };
-var _hoisted_9$5 = {
+var _hoisted_9$8 = {
 	key: 1,
 	class: "ai-model-error"
 };
-var _hoisted_10$5 = ["aria-selected", "onClick"];
-var _hoisted_11$5 = { class: "ai-picker-text" };
-var _hoisted_12$4 = { class: "ai-truncate" };
-var _hoisted_13$4 = {
+var _hoisted_10$8 = ["aria-selected", "onClick"];
+var _hoisted_11$8 = { class: "ai-picker-text" };
+var _hoisted_12$7 = { class: "ai-truncate" };
+var _hoisted_13$7 = {
 	key: 0,
 	class: "ai-truncate ai-picker-uri"
 };
-var _hoisted_14$4 = {
+var _hoisted_14$7 = {
 	key: 3,
 	class: "ai-picker-empty"
 };
@@ -8018,7 +8852,7 @@ var AiModelSwitch_default = /* @__PURE__ */ defineComponent({
 				"aria-expanded": open.value,
 				disabled: !usable.value.length,
 				onClick: _cache[0] || (_cache[0] = ($event) => open.value = !open.value)
-			}, [createElementVNode("span", _hoisted_2$5, toDisplayString(label.value), 1), createVNode(unref(ChevronDown), { class: "ai-model-chevron" })], 8, _hoisted_1$5)), [[unref(vTooltip), unref(ai).connection ? `${unref(ai).connection.name}: ${label.value}` : unref(t)("model.label")]]), createVNode(AiPopover_default, {
+			}, [createElementVNode("span", _hoisted_2$8, toDisplayString(label.value), 1), createVNode(unref(ChevronDown), { class: "ai-model-chevron" })], 8, _hoisted_1$8)), [[unref(vTooltip), unref(ai).connection ? `${unref(ai).connection.name}: ${label.value}` : unref(t)("model.label")]]), createVNode(AiPopover_default, {
 				open: open.value,
 				"onUpdate:open": _cache[4] || (_cache[4] = ($event) => open.value = $event),
 				anchor: anchor.value,
@@ -8028,30 +8862,30 @@ var AiModelSwitch_default = /* @__PURE__ */ defineComponent({
 				label: unref(t)("model.label")
 			}, {
 				default: withCtx(() => [
-					usable.value.length > 1 || unref(ai).options.openSettings ? (openBlock(), createElementBlock("div", _hoisted_3$5, [(openBlock(true), createElementBlock(Fragment, null, renderList(usable.value, (c) => {
+					usable.value.length > 1 || unref(ai).options.openSettings ? (openBlock(), createElementBlock("div", _hoisted_3$8, [(openBlock(true), createElementBlock(Fragment, null, renderList(usable.value, (c) => {
 						return openBlock(), createElementBlock("button", {
 							key: c.id,
 							type: "button",
 							class: "ai-model-tab",
 							"aria-pressed": c.id === shown.value,
 							onClick: ($event) => browse(c.id)
-						}, toDisplayString(c.name), 9, _hoisted_4$5);
+						}, toDisplayString(c.name), 9, _hoisted_4$8);
 					}), 128)), unref(ai).options.openSettings ? withDirectives((openBlock(), createElementBlock("button", {
 						key: 0,
 						type: "button",
 						class: "ai-icon-btn ai-sm ai-model-settings",
 						onClick: settings
 					}, [createVNode(unref(Settings))])), [[unref(vTooltip), unref(t)("settings")]]) : createCommentVNode("", true)])) : createCommentVNode("", true),
-					createElementVNode("label", _hoisted_5$5, [createVNode(unref(Search)), withDirectives(createElementVNode("input", {
+					createElementVNode("label", _hoisted_5$8, [createVNode(unref(Search)), withDirectives(createElementVNode("input", {
 						ref_key: "search",
 						ref: search,
 						"onUpdate:modelValue": _cache[1] || (_cache[1] = ($event) => query.value = $event),
 						placeholder: unref(t)("model.search"),
 						"aria-label": unref(t)("model.search"),
 						onKeydown: _cache[2] || (_cache[2] = withKeys(withModifiers(($event) => models.value[0] && pick(models.value[0].id) || custom.value && pick(custom.value), ["prevent"]), ["enter"]))
-					}, null, 40, _hoisted_6$5), [[vModelText, query.value]])]),
-					createElementVNode("div", _hoisted_7$5, [
-						list.value?.loading && !list.value.items.length ? (openBlock(), createElementBlock("div", _hoisted_8$5, [..._cache[5] || (_cache[5] = [createElementVNode("span", { class: "ai-spinner" }, null, -1)])])) : list.value?.error ? (openBlock(), createElementBlock("div", _hoisted_9$5, toDisplayString(list.value.error), 1)) : createCommentVNode("", true),
+					}, null, 40, _hoisted_6$8), [[vModelText, query.value]])]),
+					createElementVNode("div", _hoisted_7$8, [
+						list.value?.loading && !list.value.items.length ? (openBlock(), createElementBlock("div", _hoisted_8$8, [..._cache[5] || (_cache[5] = [createElementVNode("span", { class: "ai-spinner" }, null, -1)])])) : list.value?.error ? (openBlock(), createElementBlock("div", _hoisted_9$8, toDisplayString(list.value.error), 1)) : createCommentVNode("", true),
 						(openBlock(true), createElementBlock(Fragment, null, renderList(models.value, (m) => {
 							return openBlock(), createElementBlock("button", {
 								key: m.id,
@@ -8060,10 +8894,10 @@ var AiModelSwitch_default = /* @__PURE__ */ defineComponent({
 								class: "ai-menu-item",
 								"aria-selected": shown.value === unref(ai).connection?.id && m.id === unref(ai).model,
 								onClick: ($event) => pick(m.id)
-							}, [createElementVNode("span", _hoisted_11$5, [createElementVNode("span", _hoisted_12$4, toDisplayString(m.name || m.id), 1), m.name && m.name !== m.id ? (openBlock(), createElementBlock("span", _hoisted_13$4, toDisplayString(m.id), 1)) : createCommentVNode("", true)]), shown.value === unref(ai).connection?.id && m.id === unref(ai).model ? (openBlock(), createBlock(unref(Check), {
+							}, [createElementVNode("span", _hoisted_11$8, [createElementVNode("span", _hoisted_12$7, toDisplayString(m.name || m.id), 1), m.name && m.name !== m.id ? (openBlock(), createElementBlock("span", _hoisted_13$7, toDisplayString(m.id), 1)) : createCommentVNode("", true)]), shown.value === unref(ai).connection?.id && m.id === unref(ai).model ? (openBlock(), createBlock(unref(Check), {
 								key: 0,
 								class: "ai-model-check"
-							})) : createCommentVNode("", true)], 8, _hoisted_10$5);
+							})) : createCommentVNode("", true)], 8, _hoisted_10$8);
 						}), 128)),
 						custom.value ? (openBlock(), createElementBlock("button", {
 							key: 2,
@@ -8071,7 +8905,7 @@ var AiModelSwitch_default = /* @__PURE__ */ defineComponent({
 							class: "ai-menu-item",
 							onClick: _cache[3] || (_cache[3] = ($event) => pick(custom.value))
 						}, toDisplayString(unref(t)("model.custom", { model: custom.value })), 1)) : createCommentVNode("", true),
-						!list.value?.loading && !list.value?.error && !models.value.length && !custom.value ? (openBlock(), createElementBlock("div", _hoisted_14$4, toDisplayString(unref(t)("model.none")), 1)) : createCommentVNode("", true)
+						!list.value?.loading && !list.value?.error && !models.value.length && !custom.value ? (openBlock(), createElementBlock("div", _hoisted_14$7, toDisplayString(unref(t)("model.none")), 1)) : createCommentVNode("", true)
 					])
 				]),
 				_: 1
@@ -8085,34 +8919,34 @@ var AiModelSwitch_default = /* @__PURE__ */ defineComponent({
 	}
 });
 // src/components/AiResourcePreview.vue?vue&type=script&setup=true&lang.ts
-var _hoisted_1$4 = ["aria-label"];
-var _hoisted_2$4 = { class: "ai-preview-header" };
-var _hoisted_3$4 = { class: "ai-truncate" };
-var _hoisted_4$4 = ["href", "download"];
-var _hoisted_5$4 = ["aria-label"];
-var _hoisted_6$4 = ["aria-busy"];
-var _hoisted_7$4 = {
+var _hoisted_1$7 = ["aria-label"];
+var _hoisted_2$7 = { class: "ai-preview-header" };
+var _hoisted_3$7 = { class: "ai-truncate" };
+var _hoisted_4$7 = ["href", "download"];
+var _hoisted_5$7 = ["aria-label"];
+var _hoisted_6$7 = ["aria-busy"];
+var _hoisted_7$7 = {
 	key: 0,
 	role: "status"
 };
-var _hoisted_8$4 = {
+var _hoisted_8$7 = {
 	key: 1,
 	role: "alert",
 	class: "ai-preview-error"
 };
-var _hoisted_9$4 = ["src", "alt"];
-var _hoisted_10$4 = { key: 3 };
-var _hoisted_11$4 = { key: 4 };
-var _hoisted_12$3 = {
+var _hoisted_9$7 = ["src", "alt"];
+var _hoisted_10$7 = { key: 3 };
+var _hoisted_11$7 = { key: 4 };
+var _hoisted_12$6 = {
 	key: 0,
 	class: "ai-preview-footer"
 };
-var _hoisted_13$3 = ["aria-label"];
-var _hoisted_14$3 = ["aria-label", "disabled"];
-var _hoisted_15$3 = ["aria-label", "disabled"];
-var _hoisted_16$3 = ["aria-label"];
-var _hoisted_17$3 = ["disabled"];
-var _hoisted_18$2 = ["disabled"];
+var _hoisted_13$6 = ["aria-label"];
+var _hoisted_14$6 = ["aria-label", "disabled"];
+var _hoisted_15$6 = ["aria-label", "disabled"];
+var _hoisted_16$5 = ["aria-label"];
+var _hoisted_17$5 = ["disabled"];
+var _hoisted_18$5 = ["disabled"];
 // src/components/AiResourcePreview.vue
 var AiResourcePreview_default = /* @__PURE__ */ defineComponent({
 	__name: "AiResourcePreview",
@@ -8232,38 +9066,38 @@ var AiResourcePreview_default = /* @__PURE__ */ defineComponent({
 				"aria-label": unref(t)("preview.title"),
 				onCancel: withModifiers(close, ["prevent"])
 			}, [
-				createElementVNode("header", _hoisted_2$4, [
-					createElementVNode("h2", _hoisted_3$4, toDisplayString(title.value), 1),
+				createElementVNode("header", _hoisted_2$7, [
+					createElementVNode("h2", _hoisted_3$7, toDisplayString(title.value), 1),
 					original.value ? (openBlock(), createElementBlock("a", {
 						key: 0,
 						class: "ai-btn",
 						href: original.value,
 						download: unref(ai).state.preview.original?.name
-					}, [createVNode(unref(Download)), createTextVNode(toDisplayString(unref(t)("preview.download")), 1)], 8, _hoisted_4$4)) : createCommentVNode("", true),
+					}, [createVNode(unref(Download)), createTextVNode(toDisplayString(unref(t)("preview.download")), 1)], 8, _hoisted_4$7)) : createCommentVNode("", true),
 					createElementVNode("button", {
 						type: "button",
 						class: "ai-icon-btn",
 						"aria-label": unref(t)("close"),
 						autofocus: "",
 						onClick: close
-					}, [createVNode(unref(X))], 8, _hoisted_5$4)
+					}, [createVNode(unref(X))], 8, _hoisted_5$7)
 				]),
 				createElementVNode("div", {
 					class: "ai-preview-body",
 					"aria-busy": loading.value
 				}, [
-					loading.value ? (openBlock(), createElementBlock("p", _hoisted_7$4, toDisplayString(unref(t)("preview.loading")), 1)) : createCommentVNode("", true),
-					error.value ? (openBlock(), createElementBlock("p", _hoisted_8$4, toDisplayString(unref(t)("preview.error")) + " " + toDisplayString(error.value), 1)) : createCommentVNode("", true),
+					loading.value ? (openBlock(), createElementBlock("p", _hoisted_7$7, toDisplayString(unref(t)("preview.loading")), 1)) : createCommentVNode("", true),
+					error.value ? (openBlock(), createElementBlock("p", _hoisted_8$7, toDisplayString(unref(t)("preview.error")) + " " + toDisplayString(error.value), 1)) : createCommentVNode("", true),
 					image.value ? (openBlock(), createElementBlock("img", {
 						key: 2,
 						src: image.value,
 						alt: title.value,
 						onError: _cache[0] || (_cache[0] = ($event) => error.value = unref(t)("preview.imageError"))
-					}, null, 40, _hoisted_9$4)) : createCommentVNode("", true),
-					content.value?.text !== void 0 ? (openBlock(), createElementBlock("pre", _hoisted_10$4, toDisplayString(content.value.text), 1)) : createCommentVNode("", true),
-					!loading.value && !error.value && content.value && !image.value && content.value.text === void 0 ? (openBlock(), createElementBlock("p", _hoisted_11$4, toDisplayString(unref(t)("preview.empty")), 1)) : createCommentVNode("", true)
-				], 8, _hoisted_6$4),
-				content.value && ((content.value.pages ?? 1) > 1 || offsets.value.length || content.value.nextOffset !== void 0) ? (openBlock(), createElementBlock("footer", _hoisted_12$3, [(content.value.pages ?? 1) > 1 ? (openBlock(), createElementBlock("nav", {
+					}, null, 40, _hoisted_9$7)) : createCommentVNode("", true),
+					content.value?.text !== void 0 ? (openBlock(), createElementBlock("pre", _hoisted_10$7, toDisplayString(content.value.text), 1)) : createCommentVNode("", true),
+					!loading.value && !error.value && content.value && !image.value && content.value.text === void 0 ? (openBlock(), createElementBlock("p", _hoisted_11$7, toDisplayString(unref(t)("preview.empty")), 1)) : createCommentVNode("", true)
+				], 8, _hoisted_6$7),
+				content.value && ((content.value.pages ?? 1) > 1 || offsets.value.length || content.value.nextOffset !== void 0) ? (openBlock(), createElementBlock("footer", _hoisted_12$6, [(content.value.pages ?? 1) > 1 ? (openBlock(), createElementBlock("nav", {
 					key: 0,
 					"aria-label": unref(t)("preview.pages")
 				}, [
@@ -8273,7 +9107,7 @@ var AiResourcePreview_default = /* @__PURE__ */ defineComponent({
 						"aria-label": unref(t)("preview.previousPage"),
 						disabled: loading.value || page.value <= 1,
 						onClick: _cache[1] || (_cache[1] = ($event) => changePage(page.value - 1))
-					}, [createVNode(unref(ChevronLeft))], 8, _hoisted_14$3),
+					}, [createVNode(unref(ChevronLeft))], 8, _hoisted_14$6),
 					createElementVNode("span", null, toDisplayString(unref(t)("preview.page", {
 						page: page.value,
 						pages: content.value.pages ?? 1
@@ -8284,8 +9118,8 @@ var AiResourcePreview_default = /* @__PURE__ */ defineComponent({
 						"aria-label": unref(t)("preview.nextPage"),
 						disabled: loading.value || page.value >= (content.value.pages ?? 1),
 						onClick: _cache[2] || (_cache[2] = ($event) => changePage(page.value + 1))
-					}, [createVNode(unref(ChevronRight))], 8, _hoisted_15$3)
-				], 8, _hoisted_13$3)) : createCommentVNode("", true), offsets.value.length || content.value.nextOffset !== void 0 ? (openBlock(), createElementBlock("nav", {
+					}, [createVNode(unref(ChevronRight))], 8, _hoisted_15$6)
+				], 8, _hoisted_13$6)) : createCommentVNode("", true), offsets.value.length || content.value.nextOffset !== void 0 ? (openBlock(), createElementBlock("nav", {
 					key: 1,
 					"aria-label": unref(t)("preview.chunks")
 				}, [
@@ -8294,7 +9128,7 @@ var AiResourcePreview_default = /* @__PURE__ */ defineComponent({
 						class: "ai-btn",
 						disabled: loading.value || !offsets.value.length,
 						onClick: previousChunk
-					}, toDisplayString(unref(t)("preview.previousChunk")), 9, _hoisted_17$3),
+					}, toDisplayString(unref(t)("preview.previousChunk")), 9, _hoisted_17$5),
 					createElementVNode("span", null, toDisplayString(unref(t)("preview.characters", {
 						start: content.value.offset + 1,
 						end: content.value.offset + (content.value.text?.length ?? 0),
@@ -8305,31 +9139,31 @@ var AiResourcePreview_default = /* @__PURE__ */ defineComponent({
 						class: "ai-btn",
 						disabled: loading.value || content.value.nextOffset === void 0,
 						onClick: nextChunk
-					}, toDisplayString(unref(t)("preview.nextChunk")), 9, _hoisted_18$2)
-				], 8, _hoisted_16$3)) : createCommentVNode("", true)])) : createCommentVNode("", true)
-			], 40, _hoisted_1$4)) : createCommentVNode("", true);
+					}, toDisplayString(unref(t)("preview.nextChunk")), 9, _hoisted_18$5)
+				], 8, _hoisted_16$5)) : createCommentVNode("", true)])) : createCommentVNode("", true)
+			], 40, _hoisted_1$7)) : createCommentVNode("", true);
 		};
 	}
 });
 // src/components/AiSidebar.vue?vue&type=script&setup=true&lang.ts
-var _hoisted_1$3 = ["aria-label"];
-var _hoisted_2$3 = { class: "ai-header" };
-var _hoisted_3$3 = { class: "ai-heading ai-truncate" };
-var _hoisted_4$3 = { class: "ai-header-actions" };
-var _hoisted_5$3 = ["disabled"];
-var _hoisted_6$3 = ["aria-pressed"];
-var _hoisted_7$3 = {
+var _hoisted_1$6 = ["aria-label"];
+var _hoisted_2$6 = { class: "ai-header" };
+var _hoisted_3$6 = { class: "ai-heading ai-truncate" };
+var _hoisted_4$6 = { class: "ai-header-actions" };
+var _hoisted_5$6 = ["disabled"];
+var _hoisted_6$6 = ["aria-pressed"];
+var _hoisted_7$6 = {
 	key: 0,
 	class: "ai-notice"
 };
-var _hoisted_8$3 = { class: "ai-notice-text" };
-var _hoisted_9$3 = {
+var _hoisted_8$6 = { class: "ai-notice-text" };
+var _hoisted_9$6 = {
 	key: 1,
 	class: "ai-notice",
 	role: "alert"
 };
-var _hoisted_10$3 = { class: "ai-notice-text" };
-var _hoisted_11$3 = {
+var _hoisted_10$6 = { class: "ai-notice-text" };
+var _hoisted_11$6 = {
 	key: 4,
 	class: "ai-drop"
 };
@@ -8441,32 +9275,32 @@ var AiSidebar_default = /* @__PURE__ */ defineComponent({
 				onDrop: withModifiers(onDrop, ["prevent"]),
 				onKeydown: onKey
 			}, [
-				createElementVNode("header", _hoisted_2$3, [
+				createElementVNode("header", _hoisted_2$6, [
 					historyOpen.value ? withDirectives((openBlock(), createElementBlock("button", {
 						key: 0,
 						type: "button",
 						class: "ai-icon-btn",
 						onClick: _cache[0] || (_cache[0] = ($event) => historyOpen.value = false)
 					}, [createVNode(unref(ArrowLeft))])), [[unref(vTooltip), unref(t)("historyView.back")]]) : createCommentVNode("", true),
-					createElementVNode("h2", _hoisted_3$3, toDisplayString(heading.value), 1),
+					createElementVNode("h2", _hoisted_3$6, toDisplayString(heading.value), 1),
 					!historyOpen.value && unref(ai).ready ? (openBlock(), createBlock(AiModelSwitch_default, {
 						key: 1,
 						ai: unref(ai),
 						boundary: root.value
 					}, null, 8, ["ai", "boundary"])) : createCommentVNode("", true),
-					createElementVNode("div", _hoisted_4$3, [
+					createElementVNode("div", _hoisted_4$6, [
 						withDirectives((openBlock(), createElementBlock("button", {
 							type: "button",
 							class: "ai-icon-btn",
 							disabled: !unref(state).entries.length && !unref(state).attached.length && !unref(state).draft.trim() && !historyOpen.value,
 							onClick: newChat
-						}, [createVNode(unref(SquarePen))], 8, _hoisted_5$3)), [[unref(vTooltip), unref(t)("newChat")]]),
+						}, [createVNode(unref(SquarePen))], 8, _hoisted_5$6)), [[unref(vTooltip), unref(t)("newChat")]]),
 						withDirectives((openBlock(), createElementBlock("button", {
 							type: "button",
 							class: "ai-icon-btn",
 							"aria-pressed": historyOpen.value,
 							onClick: _cache[1] || (_cache[1] = ($event) => historyOpen.value = !historyOpen.value)
-						}, [createVNode(unref(History))], 8, _hoisted_6$3)), [[unref(vTooltip), unref(t)("history")]]),
+						}, [createVNode(unref(History))], 8, _hoisted_6$6)), [[unref(vTooltip), unref(t)("history")]]),
 						renderSlot(_ctx.$slots, "header-actions"),
 						unref(ai).options.openSettings ? withDirectives((openBlock(), createElementBlock("button", {
 							key: 0,
@@ -8481,7 +9315,7 @@ var AiSidebar_default = /* @__PURE__ */ defineComponent({
 						}, [createVNode(unref(X))])), [[unref(vTooltip), unref(t)("close")]])
 					])
 				]),
-				unref(state).approval === null && toolsNotice.value && !unref(state).running && unref(state).error?.kind !== "tools" ? (openBlock(), createElementBlock("div", _hoisted_7$3, [createElementVNode("span", _hoisted_8$3, [(openBlock(true), createElementBlock(Fragment, null, renderList(failures.value, (f) => {
+				unref(state).approval === null && toolsNotice.value && !unref(state).running && unref(state).error?.kind !== "tools" ? (openBlock(), createElementBlock("div", _hoisted_7$6, [createElementVNode("span", _hoisted_8$6, [(openBlock(true), createElementBlock(Fragment, null, renderList(failures.value, (f) => {
 					return withDirectives((openBlock(), createElementBlock("span", {
 						key: f.id,
 						class: "ai-failure",
@@ -8492,7 +9326,7 @@ var AiSidebar_default = /* @__PURE__ */ defineComponent({
 					class: "ai-icon-btn ai-sm",
 					onClick: _cache[3] || (_cache[3] = ($event) => unref(ai).dismissError("tools"))
 				}, [createVNode(unref(X))])), [[unref(vTooltip), unref(t)("dismiss")]])])) : createCommentVNode("", true),
-				unref(state).storageError ? (openBlock(), createElementBlock("div", _hoisted_9$3, [createElementVNode("span", _hoisted_10$3, toDisplayString(unref(t)("errors.storage", { message: unref(state).storageError })), 1), withDirectives((openBlock(), createElementBlock("button", {
+				unref(state).storageError ? (openBlock(), createElementBlock("div", _hoisted_9$6, [createElementVNode("span", _hoisted_10$6, toDisplayString(unref(t)("errors.storage", { message: unref(state).storageError })), 1), withDirectives((openBlock(), createElementBlock("button", {
 					type: "button",
 					class: "ai-icon-btn ai-sm",
 					onClick: _cache[4] || (_cache[4] = ($event) => unref(ai).dismissError("storage"))
@@ -8517,8 +9351,8 @@ var AiSidebar_default = /* @__PURE__ */ defineComponent({
 					"boundary",
 					"autofocus"
 				])], 64)),
-				dragging.value ? (openBlock(), createElementBlock("div", _hoisted_11$3, toDisplayString(unref(t)("dropFiles")), 1)) : createCommentVNode("", true)
-			], 46, _hoisted_1$3)) : createCommentVNode("", true), createVNode(AiResourcePreview_default, { ai: unref(ai) }, null, 8, ["ai"])], 64);
+				dragging.value ? (openBlock(), createElementBlock("div", _hoisted_11$6, toDisplayString(unref(t)("dropFiles")), 1)) : createCommentVNode("", true)
+			], 46, _hoisted_1$6)) : createCommentVNode("", true), createVNode(AiResourcePreview_default, { ai: unref(ai) }, null, 8, ["ai"])], 64);
 		};
 	}
 });
@@ -8532,180 +9366,652 @@ function safeLink(value) {
 		return;
 	}
 }
-// src/components/AiKeyCard.vue?vue&type=script&setup=true&lang.ts
-var _hoisted_1$2 = { class: "ai-card" };
-var _hoisted_2$2 = { class: "ai-card-row" };
-var _hoisted_3$2 = { class: "ai-card-name" };
-var _hoisted_4$2 = { class: "ai-card-title" };
-var _hoisted_5$2 = ["aria-label", "href"];
-var _hoisted_6$2 = ["aria-label", "href"];
-var _hoisted_7$2 = ["disabled"];
-var _hoisted_8$2 = {
+// src/components/AiKeyList.vue?vue&type=script&setup=true&lang.ts
+var _hoisted_1$5 = { class: "ai-key-list" };
+var _hoisted_2$5 = {
 	key: 0,
-	class: "ai-spinner"
+	class: "ai-keys"
 };
-var _hoisted_9$2 = ["aria-label", "disabled"];
-var _hoisted_10$2 = {
+var _hoisted_3$5 = { class: "ai-key-main" };
+var _hoisted_4$5 = { class: "ai-key-head" };
+var _hoisted_5$5 = { class: "ai-key-label ai-truncate" };
+var _hoisted_6$5 = {
 	key: 0,
-	class: "ai-card-desc"
+	class: "ai-key-hint ai-mono"
 };
-var _hoisted_11$2 = {
+var _hoisted_7$5 = { class: "ai-key-meta" };
+var _hoisted_8$5 = {
+	key: 0,
+	class: "ai-health ai-health-idle"
+};
+var _hoisted_9$5 = ["tabindex"];
+var _hoisted_10$5 = {
+	key: 0,
+	class: "ai-key-time"
+};
+var _hoisted_11$5 = ["aria-label"];
+var _hoisted_12$5 = {
+	key: 0,
+	class: "ai-key-reason"
+};
+var _hoisted_13$5 = {
 	key: 1,
-	class: "ai-card-warning",
-	role: "note"
+	class: "ai-card-error",
+	role: "alert"
 };
-var _hoisted_12$2 = [
+var _hoisted_14$5 = [
+	"aria-label",
+	"disabled",
+	"onClick"
+];
+var _hoisted_15$5 = {
+	key: 1,
+	class: "ai-settings-hint ai-keys-empty"
+};
+var _hoisted_16$4 = [
+	"placeholder",
+	"aria-label",
+	"disabled"
+];
+var _hoisted_17$4 = { class: "ai-paste ai-key-add-secret" };
+var _hoisted_18$4 = [
 	"type",
 	"placeholder",
 	"aria-label",
 	"disabled"
 ];
-var _hoisted_13$2 = [
-	"aria-label",
-	"aria-pressed",
-	"disabled"
-];
-var _hoisted_14$2 = ["disabled"];
-var _hoisted_15$2 = {
+var _hoisted_19$4 = ["aria-label", "aria-pressed"];
+var _hoisted_20$4 = ["disabled"];
+var _hoisted_21$3 = {
 	key: 0,
 	class: "ai-spinner"
 };
-var _hoisted_16$2 = {
-	key: 3,
-	class: "ai-card-desc",
-	role: "status"
-};
-var _hoisted_17$2 = {
-	key: 4,
+var _hoisted_22$2 = {
+	key: 0,
 	class: "ai-card-error",
 	role: "alert"
 };
-// src/components/AiKeyCard.vue
-var AiKeyCard_default = /* @__PURE__ */ defineComponent({
-	__name: "AiKeyCard",
+// src/components/AiKeyList.vue
+var AiKeyList_default = /* @__PURE__ */ defineComponent({
+	__name: "AiKeyList",
 	props: {
-		connection: {},
-		ai: {}
+		keys: {},
+		t: { type: Function },
+		locale: {},
+		busy: { type: Boolean },
+		errors: {},
+		add: { type: Function }
 	},
-	setup(__props) {
+	emits: ["toggle", "remove"],
+	setup(__props, { emit: __emit }) {
 		const props = __props;
-		const t = props.ai.t;
-		const backend = props.ai.options.backend;
-		const key = ref("");
-		const busy = ref(false);
-		const error = ref("");
+		const emit = __emit;
+		const label = ref("");
+		const secret = ref("");
 		const visible = ref(false);
-		const testing = ref(false);
-		const modelCount = ref(null);
-		const keysUrl = computed(() => safeLink(props.connection.keysUrl));
-		const usageUrl = computed(() => safeLink(props.connection.usageUrl));
-		watch(() => props.connection.connected, () => {
-			modelCount.value = null;
-			error.value = "";
-			visible.value = false;
-		});
-		async function testKey() {
-			if (busy.value || !props.connection.connected) return;
-			busy.value = true;
-			testing.value = true;
-			error.value = "";
-			modelCount.value = null;
-			try {
-				const models = await backend.models(props.connection.id);
-				if (props.connection.connected) modelCount.value = models.length;
-			} catch (e) {
-				if (props.connection.connected) error.value = t("errors.rejectedKey", { message: errorText(e) });
-			} finally {
-				testing.value = false;
-				busy.value = false;
+		const adding = ref(false);
+		const addError = ref("");
+		function health(k, now = Date.now()) {
+			const { state, at, until } = k.status;
+			const time = at ? relativeTime(at, props.locale, now) : "";
+			if (state === "ok") return {
+				tone: "ok",
+				text: props.t("keys.ok"),
+				time
+			};
+			if (state === "invalid") return {
+				tone: "bad",
+				text: props.t("keys.invalid"),
+				time
+			};
+			if (state === "limited") {
+				if (until && Date.parse(until) > now) return {
+					tone: "warn",
+					text: props.t("keys.limited", { time: relativeTime(until, props.locale, now) }),
+					time: ""
+				};
+				return {
+					tone: "ok",
+					text: props.t("keys.limitEnded"),
+					time
+				};
 			}
+			return {
+				tone: "idle",
+				text: props.t("keys.unused"),
+				time: ""
+			};
 		}
-		async function save(value) {
-			if (!backend.saveKey || busy.value) return;
-			busy.value = true;
-			error.value = "";
-			modelCount.value = null;
+		const detail = (k) => [k.status.code, k.status.reason].filter(Boolean).join(": ");
+		async function submit() {
+			if (!props.add || adding.value || !secret.value.trim()) return;
+			adding.value = true;
+			addError.value = "";
 			try {
-				await backend.saveKey(props.connection.id, value);
-				key.value = "";
+				await props.add(secret.value.trim(), label.value.trim());
+				secret.value = "";
+				label.value = "";
 				visible.value = false;
-				await props.ai.refreshConnections();
-				if (value) await props.ai.loadModels(props.connection.id, true);
 			} catch (e) {
-				error.value = value ? t("errors.rejectedKey", { message: errorText(e) }) : errorText(e);
+				addError.value = props.t("errors.rejectedKey", { message: errorText(e) });
 			} finally {
-				busy.value = false;
+				adding.value = false;
 			}
 		}
 		return (_ctx, _cache) => {
-			return openBlock(), createElementBlock("div", _hoisted_1$2, [
-				createElementVNode("div", _hoisted_2$2, [
-					createElementVNode("div", _hoisted_3$2, [createElementVNode("span", _hoisted_4$2, toDisplayString(__props.connection.name), 1), createElementVNode("span", { class: normalizeClass(["ai-card-status ai-truncate", { "ai-on": __props.connection.connected }]) }, toDisplayString(__props.connection.connected ? __props.connection.account || unref(t)("connections.connected") : __props.connection.note || unref(t)("connections.notConnected")), 3)]),
-					keysUrl.value && !__props.connection.connected ? withDirectives((openBlock(), createElementBlock("a", {
+			return openBlock(), createElementBlock("div", _hoisted_1$5, [__props.keys.length ? (openBlock(), createElementBlock("ul", _hoisted_2$5, [(openBlock(true), createElementBlock(Fragment, null, renderList(__props.keys, (k) => {
+				return openBlock(), createElementBlock("li", {
+					key: k.id,
+					class: normalizeClass(["ai-key", { "ai-key-off": !k.enabled }])
+				}, [
+					createElementVNode("div", _hoisted_3$5, [
+						createElementVNode("div", _hoisted_4$5, [createElementVNode("span", _hoisted_5$5, toDisplayString(k.label || k.hint), 1), k.label ? (openBlock(), createElementBlock("span", _hoisted_6$5, toDisplayString(k.hint), 1)) : createCommentVNode("", true)]),
+						createElementVNode("div", _hoisted_7$5, [k.pending ? (openBlock(), createElementBlock("span", _hoisted_8$5, toDisplayString(__props.t("keys.pending")), 1)) : (openBlock(), createElementBlock(Fragment, { key: 1 }, [withDirectives((openBlock(), createElementBlock("span", {
+							class: normalizeClass(["ai-health", `ai-health-${health(k).tone}`]),
+							tabindex: detail(k) ? 0 : void 0
+						}, [createTextVNode(toDisplayString(health(k).text), 1)], 10, _hoisted_9$5)), [[unref(vTooltip), detail(k) || null]]), health(k).time ? (openBlock(), createElementBlock("span", _hoisted_10$5, toDisplayString(health(k).time), 1)) : createCommentVNode("", true)], 64)), k.env ? withDirectives((openBlock(), createElementBlock("span", {
+							key: 2,
+							"aria-label": __props.t("keys.env", { name: k.env }),
+							role: "img",
+							class: "ai-key-env",
+							tabindex: "0"
+						}, [createVNode(unref(Server), {
+							size: 13,
+							"aria-hidden": "true"
+						})], 8, _hoisted_11$5)), [[unref(vTooltip), __props.t("keys.env", { name: k.env })]]) : createCommentVNode("", true)]),
+						k.status.state === "invalid" && k.status.reason ? (openBlock(), createElementBlock("p", _hoisted_12$5, toDisplayString(k.status.reason), 1)) : createCommentVNode("", true),
+						__props.errors?.[k.id] ? (openBlock(), createElementBlock("p", _hoisted_13$5, toDisplayString(__props.errors[k.id]), 1)) : createCommentVNode("", true)
+					]),
+					createVNode(AiSwitch_default, {
+						"model-value": k.enabled,
+						"aria-label": __props.t("keys.enabled"),
+						disabled: __props.busy,
+						"onUpdate:modelValue": ($event) => emit("toggle", k.id, $event)
+					}, null, 8, [
+						"model-value",
+						"aria-label",
+						"disabled",
+						"onUpdate:modelValue"
+					]),
+					!k.env ? withDirectives((openBlock(), createElementBlock("button", {
 						key: 0,
+						"aria-label": __props.t("keys.remove"),
+						type: "button",
+						class: "ai-icon-btn",
+						disabled: __props.busy,
+						onClick: ($event) => emit("remove", k.id)
+					}, [createVNode(unref(Trash2))], 8, _hoisted_14$5)), [[unref(vTooltip), __props.t("keys.remove")]]) : createCommentVNode("", true)
+				], 2);
+			}), 128))])) : (openBlock(), createElementBlock("p", _hoisted_15$5, toDisplayString(__props.t("keys.none")), 1)), __props.add ? (openBlock(), createElementBlock("form", {
+				key: 2,
+				class: "ai-key-add",
+				onSubmit: withModifiers(submit, ["prevent"])
+			}, [
+				withDirectives(createElementVNode("input", {
+					"onUpdate:modelValue": _cache[0] || (_cache[0] = ($event) => label.value = $event),
+					class: "ai-input ai-key-add-label",
+					maxlength: "80",
+					placeholder: __props.t("keys.labelPlaceholder"),
+					"aria-label": __props.t("keys.label"),
+					disabled: adding.value || __props.busy
+				}, null, 8, _hoisted_16$4), [[vModelText, label.value]]),
+				createElementVNode("div", _hoisted_17$4, [
+					withDirectives(createElementVNode("input", {
+						"onUpdate:modelValue": _cache[1] || (_cache[1] = ($event) => secret.value = $event),
+						class: "ai-input ai-mono",
+						type: visible.value ? "text" : "password",
+						maxlength: "512",
+						placeholder: __props.t("keys.secretPlaceholder"),
+						"aria-label": __props.t("keys.secretPlaceholder"),
+						autocomplete: "off",
+						spellcheck: "false",
+						disabled: adding.value || __props.busy
+					}, null, 8, _hoisted_18$4), [[vModelDynamic, secret.value]]),
+					withDirectives((openBlock(), createElementBlock("button", {
+						type: "button",
+						class: "ai-icon-btn",
+						"aria-label": visible.value ? __props.t("connections.hideKey") : __props.t("connections.showKey"),
+						"aria-pressed": visible.value,
+						onClick: _cache[2] || (_cache[2] = ($event) => visible.value = !visible.value)
+					}, [visible.value ? (openBlock(), createBlock(unref(EyeOff), { key: 0 })) : (openBlock(), createBlock(unref(Eye), { key: 1 }))], 8, _hoisted_19$4)), [[unref(vTooltip), visible.value ? __props.t("connections.hideKey") : __props.t("connections.showKey")]]),
+					createElementVNode("button", {
+						type: "submit",
+						class: "ai-btn ai-sm",
+						disabled: adding.value || __props.busy || !secret.value.trim()
+					}, [adding.value ? (openBlock(), createElementBlock("span", _hoisted_21$3)) : createCommentVNode("", true), createTextVNode(toDisplayString(adding.value ? __props.t("keys.adding") : __props.t("keys.add")), 1)], 8, _hoisted_20$4)
+				]),
+				addError.value ? (openBlock(), createElementBlock("p", _hoisted_22$2, toDisplayString(addError.value), 1)) : createCommentVNode("", true)
+			], 32)) : createCommentVNode("", true)]);
+		};
+	}
+});
+// src/components/AiServiceSettings.vue?vue&type=script&setup=true&lang.ts
+var _hoisted_1$4 = { class: "ai-service-settings" };
+var _hoisted_2$4 = { class: "ai-field" };
+var _hoisted_3$4 = ["for"];
+var _hoisted_4$4 = [
+	"id",
+	"value",
+	"placeholder",
+	"aria-invalid"
+];
+var _hoisted_5$4 = {
+	key: 0,
+	class: "ai-card-error"
+};
+var _hoisted_6$4 = { class: "ai-use-title" };
+var _hoisted_7$4 = { class: "ai-use-fields" };
+var _hoisted_8$4 = { class: "ai-use-field" };
+var _hoisted_9$4 = [
+	"list",
+	"value",
+	"placeholder",
+	"onFocus",
+	"onInput"
+];
+var _hoisted_10$4 = ["id"];
+var _hoisted_11$4 = ["value"];
+var _hoisted_12$4 = {
+	key: 0,
+	class: "ai-use-field"
+};
+var _hoisted_13$4 = ["value", "placeholder"];
+var _hoisted_14$4 = {
+	key: 1,
+	class: "ai-use-field ai-use-wide"
+};
+var _hoisted_15$4 = [
+	"value",
+	"placeholder",
+	"onChange"
+];
+var _hoisted_16$3 = {
+	key: 0,
+	class: "ai-card-error"
+};
+var _hoisted_17$3 = ["open"];
+var _hoisted_18$3 = ["aria-label", "href"];
+var _hoisted_19$3 = [
+	"value",
+	"aria-label",
+	"aria-invalid"
+];
+var _hoisted_20$3 = {
+	key: 0,
+	class: "ai-card-error",
+	role: "alert"
+};
+var _hoisted_21$2 = {
+	key: 1,
+	class: "ai-card-error",
+	role: "alert"
+};
+// src/components/AiServiceSettings.vue
+var AiServiceSettings_default = /* @__PURE__ */ defineComponent({
+	__name: "AiServiceSettings",
+	props: /*@__PURE__*/ mergeModels({
+		t: {},
+		id: {},
+		uses: { default: () => SERVICE_USES },
+		allowlist: {
+			type: Boolean,
+			default: false
+		},
+		docsUrl: { default: void 0 },
+		errors: { default: () => ({}) },
+		loadModels: {
+			type: Function,
+			default: void 0
+		}
+	}, {
+		"modelValue": { required: true },
+		"modelModifiers": {}
+	}),
+	emits: /*@__PURE__*/ mergeModels(["valid"], ["update:modelValue"]),
+	setup(__props, { emit: __emit }) {
+		const props = __props;
+		const settings = useModel(__props, "modelValue");
+		const emit = __emit;
+		const t = props.t;
+		const format = (value) => JSON.stringify(value, null, 2);
+		const text = ref(format(settings.value));
+		const jsonError = ref("");
+		const docs = computed(() => safeLink(props.docsUrl));
+		const suggestions = reactive({});
+		watch(settings, (value) => {
+			try {
+				if (JSON.stringify(JSON.parse(text.value)) === JSON.stringify(value)) return;
+			} catch {}
+			text.value = format(value);
+			jsonError.value = "";
+		}, { deep: true });
+		const problems = computed(() => settingsErrors(settings.value));
+		const message = (path) => props.errors[path] || (problems.value[path] ? t(`serviceSettings.errors.${problems.value[path]}`) : "");
+		watch(() => !jsonError.value && !Object.keys(problems.value).length, (valid) => emit("valid", valid), { immediate: true });
+		/** the settings with one field of a use changed, empty values left out */
+		function setUse(use, field, value) {
+			const next = { ...settings.value[use] };
+			if (Array.isArray(value) ? !value.length : !value) delete next[field];
+			else Object.assign(next, { [field]: value });
+			const out = { ...settings.value };
+			if (Object.keys(next).length) out[use] = next;
+			else delete out[use];
+			settings.value = out;
+		}
+		function setBase(value) {
+			const out = { ...settings.value };
+			if (value.trim()) out.base_url = value.trim();
+			else delete out.base_url;
+			settings.value = out;
+		}
+		const modelList = (value) => value.split(",").map((m) => m.trim()).filter(Boolean);
+		function onJson(value) {
+			text.value = value;
+			let parsed;
+			try {
+				parsed = JSON.parse(value);
+			} catch (e) {
+				jsonError.value = t("serviceSettings.jsonInvalid", { message: e.message });
+				return;
+			}
+			if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
+				jsonError.value = t("serviceSettings.errors.object");
+				return;
+			}
+			jsonError.value = "";
+			settings.value = parsed;
+		}
+		async function suggest(use) {
+			if (!props.loadModels || suggestions[use]) return;
+			suggestions[use] = [];
+			try {
+				suggestions[use] = await props.loadModels(use);
+			} catch {
+				suggestions[use] = void 0;
+			}
+		}
+		return (_ctx, _cache) => {
+			return openBlock(), createElementBlock("div", _hoisted_1$4, [
+				createElementVNode("div", _hoisted_2$4, [
+					createElementVNode("label", {
+						class: "ai-field-label",
+						for: `${__props.id}-base`
+					}, toDisplayString(unref(t)("serviceSettings.baseUrl")), 9, _hoisted_3$4),
+					createElementVNode("input", {
+						id: `${__props.id}-base`,
+						class: "ai-input",
+						type: "url",
+						inputmode: "url",
+						spellcheck: "false",
+						maxlength: "300",
+						value: settings.value.base_url ?? "",
+						placeholder: unref(t)("serviceSettings.baseUrlPlaceholder"),
+						"aria-invalid": !!message("base_url"),
+						onChange: _cache[0] || (_cache[0] = ($event) => setBase($event.target.value))
+					}, null, 40, _hoisted_4$4),
+					message("base_url") ? (openBlock(), createElementBlock("p", _hoisted_5$4, toDisplayString(message("base_url")), 1)) : createCommentVNode("", true)
+				]),
+				(openBlock(true), createElementBlock(Fragment, null, renderList(__props.uses, (use) => {
+					return openBlock(), createElementBlock("div", {
+						key: use,
+						class: "ai-use"
+					}, [
+						createElementVNode("span", _hoisted_6$4, toDisplayString(unref(t)(`serviceSettings.${use}`)), 1),
+						createElementVNode("div", _hoisted_7$4, [
+							createElementVNode("label", _hoisted_8$4, [
+								createElementVNode("span", null, toDisplayString(unref(t)("serviceSettings.model")), 1),
+								createElementVNode("input", {
+									class: "ai-input",
+									spellcheck: "false",
+									list: __props.loadModels ? `${__props.id}-${use}-models` : void 0,
+									value: settings.value[use]?.model ?? "",
+									placeholder: unref(t)("serviceSettings.modelPlaceholder"),
+									onFocus: ($event) => suggest(use),
+									onInput: ($event) => setUse(use, "model", $event.target.value.trim())
+								}, null, 40, _hoisted_9$4),
+								__props.loadModels ? (openBlock(), createElementBlock("datalist", {
+									key: 0,
+									id: `${__props.id}-${use}-models`
+								}, [(openBlock(true), createElementBlock(Fragment, null, renderList(suggestions[use] ?? [], (m) => {
+									return openBlock(), createElementBlock("option", {
+										key: m.id,
+										value: m.id
+									}, toDisplayString(m.name || m.id), 9, _hoisted_11$4);
+								}), 128))], 8, _hoisted_10$4)) : createCommentVNode("", true)
+							]),
+							use === "speech" ? (openBlock(), createElementBlock("label", _hoisted_12$4, [createElementVNode("span", null, toDisplayString(unref(t)("serviceSettings.voice")), 1), createElementVNode("input", {
+								class: "ai-input",
+								spellcheck: "false",
+								value: settings.value.speech?.voice ?? "",
+								placeholder: unref(t)("serviceSettings.modelPlaceholder"),
+								onInput: _cache[1] || (_cache[1] = ($event) => setUse("speech", "voice", $event.target.value.trim()))
+							}, null, 40, _hoisted_13$4)])) : createCommentVNode("", true),
+							__props.allowlist ? withDirectives((openBlock(), createElementBlock("label", _hoisted_14$4, [createElementVNode("span", null, toDisplayString(unref(t)("serviceSettings.models")), 1), createElementVNode("input", {
+								class: "ai-input",
+								spellcheck: "false",
+								value: (settings.value[use]?.models ?? []).join(", "),
+								placeholder: unref(t)("serviceSettings.modelsPlaceholder"),
+								onChange: ($event) => setUse(use, "models", modelList($event.target.value))
+							}, null, 40, _hoisted_15$4)])), [[unref(vTooltip), unref(t)("serviceSettings.modelsHint")]]) : createCommentVNode("", true)
+						]),
+						(openBlock(), createElementBlock(Fragment, null, renderList([
+							"",
+							".model",
+							".voice",
+							".models",
+							".body"
+						], (field) => {
+							return openBlock(), createElementBlock(Fragment, { key: field }, [message(use + field) ? (openBlock(), createElementBlock("p", _hoisted_16$3, toDisplayString(message(use + field)), 1)) : createCommentVNode("", true)], 64);
+						}), 64))
+					]);
+				}), 128)),
+				createElementVNode("details", {
+					class: "ai-json",
+					open: !!jsonError.value || void 0
+				}, [
+					createElementVNode("summary", null, [
+						createVNode(unref(ChevronRight), {
+							class: "ai-settings-chevron",
+							size: 14,
+							"aria-hidden": "true"
+						}),
+						createVNode(unref(Braces), {
+							size: 14,
+							"aria-hidden": "true"
+						}),
+						withDirectives((openBlock(), createElementBlock("span", null, [createTextVNode(toDisplayString(unref(t)("serviceSettings.json")), 1)])), [[unref(vTooltip), unref(t)("serviceSettings.jsonHint")]]),
+						docs.value ? withDirectives((openBlock(), createElementBlock("a", {
+							key: 0,
+							"aria-label": unref(t)("connections.docs"),
+							href: docs.value,
+							target: "_blank",
+							rel: "noopener noreferrer",
+							class: "ai-icon-btn ai-sm",
+							onClick: _cache[2] || (_cache[2] = withModifiers(() => {}, ["stop"]))
+						}, [createVNode(unref(BookOpen))], 8, _hoisted_18$3)), [[unref(vTooltip), unref(t)("connections.docs")]]) : createCommentVNode("", true)
+					]),
+					createElementVNode("textarea", {
+						class: "ai-input ai-mono ai-json-text",
+						spellcheck: "false",
+						rows: "10",
+						value: text.value,
+						"aria-label": unref(t)("serviceSettings.json"),
+						"aria-invalid": !!jsonError.value,
+						onInput: _cache[3] || (_cache[3] = ($event) => onJson($event.target.value))
+					}, null, 40, _hoisted_19$3),
+					jsonError.value ? (openBlock(), createElementBlock("p", _hoisted_20$3, toDisplayString(jsonError.value), 1)) : message("") ? (openBlock(), createElementBlock("p", _hoisted_21$2, toDisplayString(message("")), 1)) : createCommentVNode("", true)
+				], 8, _hoisted_17$3)
+			]);
+		};
+	}
+});
+// src/components/AiKeyPoolCard.vue?vue&type=script&setup=true&lang.ts
+var _hoisted_1$3 = { class: "ai-card ai-pool" };
+var _hoisted_2$3 = { class: "ai-card-row" };
+var _hoisted_3$3 = { class: "ai-card-name" };
+var _hoisted_4$3 = { class: "ai-card-title" };
+var _hoisted_5$3 = ["aria-label", "disabled"];
+var _hoisted_6$3 = {
+	key: 0,
+	class: "ai-spinner"
+};
+var _hoisted_7$3 = ["aria-label", "href"];
+var _hoisted_8$3 = ["aria-label", "href"];
+var _hoisted_9$3 = {
+	key: 0,
+	class: "ai-card-desc"
+};
+var _hoisted_10$3 = {
+	key: 1,
+	class: "ai-card-warning",
+	role: "note"
+};
+var _hoisted_11$3 = { class: "ai-pool-settings" };
+var _hoisted_12$3 = { class: "ai-model-row ai-pool-save" };
+var _hoisted_13$3 = ["disabled"];
+var _hoisted_14$3 = {
+	key: 0,
+	class: "ai-settings-hint",
+	role: "status"
+};
+var _hoisted_15$3 = {
+	key: 2,
+	class: "ai-card-error",
+	role: "alert"
+};
+// src/components/AiKeyPoolCard.vue
+var AiKeyPoolCard_default = /* @__PURE__ */ defineComponent({
+	__name: "AiKeyPoolCard",
+	props: {
+		connection: {},
+		pool: {},
+		keys: {},
+		ai: {}
+	},
+	emits: ["changed"],
+	setup(__props, { emit: __emit }) {
+		const props = __props;
+		/** the pool changed in storage */
+		const emit = __emit;
+		const t = props.ai.t;
+		const service = computed(() => props.connection.id);
+		const busy = ref(false);
+		const checking = ref(false);
+		const error = ref("");
+		const keysUrl = computed(() => safeLink(props.connection.keysUrl));
+		const usageUrl = computed(() => safeLink(props.connection.usageUrl));
+		const uses = computed(() => service.value === "anthropic-claude-platform" ? ["chat"] : void 0);
+		const draft = ref({ ...props.pool.settings });
+		const valid = ref(true);
+		const saved = ref(false);
+		const dirty = computed(() => JSON.stringify(draft.value) !== JSON.stringify(props.pool.settings));
+		watch(() => props.pool.settings, (settings) => {
+			draft.value = { ...settings };
+		});
+		watch(draft, () => saved.value = false);
+		async function act(work) {
+			if (busy.value) return;
+			busy.value = true;
+			error.value = "";
+			try {
+				await work();
+				emit("changed");
+			} catch (e) {
+				error.value = errorText(e);
+			} finally {
+				busy.value = false;
+			}
+		}
+		async function add(secret, label) {
+			await props.keys.addKey(service.value, secret, label);
+			emit("changed");
+		}
+		const check = () => act(async () => {
+			checking.value = true;
+			try {
+				await props.keys.checkKeys(service.value);
+			} finally {
+				checking.value = false;
+			}
+		});
+		const saveSettings = () => act(async () => {
+			await props.keys.saveSettings(service.value, draft.value);
+			saved.value = true;
+		});
+		return (_ctx, _cache) => {
+			return openBlock(), createElementBlock("div", _hoisted_1$3, [
+				createElementVNode("div", _hoisted_2$3, [
+					createElementVNode("div", _hoisted_3$3, [createElementVNode("span", _hoisted_4$3, toDisplayString(__props.connection.name), 1), createElementVNode("span", { class: normalizeClass(["ai-card-status ai-truncate", { "ai-on": __props.connection.connected }]) }, toDisplayString(__props.connection.connected ? unref(t)("connections.connected") : __props.connection.note || unref(t)("connections.notConnected")), 3)]),
+					__props.pool.keys.length ? withDirectives((openBlock(), createElementBlock("button", {
+						key: 0,
+						"aria-label": unref(t)("keys.check"),
+						type: "button",
+						class: "ai-icon-btn",
+						disabled: busy.value,
+						onClick: check
+					}, [checking.value ? (openBlock(), createElementBlock("span", _hoisted_6$3)) : (openBlock(), createBlock(unref(RefreshCw), { key: 1 }))], 8, _hoisted_5$3)), [[unref(vTooltip), unref(t)("keys.check")]]) : createCommentVNode("", true),
+					keysUrl.value ? withDirectives((openBlock(), createElementBlock("a", {
+						key: 1,
 						"aria-label": unref(t)("connections.getKey"),
 						href: keysUrl.value,
 						target: "_blank",
 						rel: "noopener noreferrer",
 						class: "ai-icon-btn"
-					}, [createVNode(unref(ExternalLink))], 8, _hoisted_5$2)), [[unref(vTooltip), unref(t)("connections.getKey")]]) : createCommentVNode("", true),
-					usageUrl.value && __props.connection.connected ? withDirectives((openBlock(), createElementBlock("a", {
-						key: 1,
+					}, [createVNode(unref(ExternalLink))], 8, _hoisted_7$3)), [[unref(vTooltip), unref(t)("connections.getKey")]]) : createCommentVNode("", true),
+					usageUrl.value && __props.pool.keys.length ? withDirectives((openBlock(), createElementBlock("a", {
+						key: 2,
 						"aria-label": unref(t)("connections.usage"),
 						href: usageUrl.value,
 						target: "_blank",
 						rel: "noopener noreferrer",
-						class: "ai-icon-btn"
-					}, [createVNode(unref(ExternalLink))], 8, _hoisted_6$2)), [[unref(vTooltip), unref(t)("connections.usage")]]) : createCommentVNode("", true),
-					__props.connection.connected ? (openBlock(), createElementBlock("button", {
-						key: 2,
-						type: "button",
-						class: "ai-btn ai-sm",
-						disabled: busy.value,
-						onClick: testKey
-					}, [testing.value ? (openBlock(), createElementBlock("span", _hoisted_8$2)) : createCommentVNode("", true), createTextVNode(toDisplayString(testing.value ? unref(t)("connections.testing") : unref(t)("connections.testKey")), 1)], 8, _hoisted_7$2)) : createCommentVNode("", true),
-					__props.connection.connected && unref(backend).saveKey ? withDirectives((openBlock(), createElementBlock("button", {
-						key: 3,
-						"aria-label": unref(t)("connections.removeKey"),
-						type: "button",
-						class: "ai-icon-btn",
-						disabled: busy.value,
-						onClick: _cache[0] || (_cache[0] = ($event) => save(null))
-					}, [createVNode(unref(Trash2))], 8, _hoisted_9$2)), [[unref(vTooltip), unref(t)("connections.removeKey")]]) : createCommentVNode("", true)
+						class: "ai-btn ai-ghost ai-sm"
+					}, [createTextVNode(toDisplayString(unref(t)("connections.usage")), 1)], 8, _hoisted_8$3)), [[unref(vTooltip), unref(t)("connections.usage")]]) : createCommentVNode("", true)
 				]),
-				__props.connection.description ? (openBlock(), createElementBlock("p", _hoisted_10$2, toDisplayString(__props.connection.description), 1)) : createCommentVNode("", true),
-				__props.connection.warning ? (openBlock(), createElementBlock("p", _hoisted_11$2, toDisplayString(__props.connection.warning), 1)) : createCommentVNode("", true),
-				!__props.connection.connected && unref(backend).saveKey ? (openBlock(), createElementBlock("form", {
-					key: 2,
-					class: "ai-paste",
-					onSubmit: _cache[3] || (_cache[3] = withModifiers(($event) => key.value.trim() && save(key.value), ["prevent"]))
-				}, [
-					withDirectives(createElementVNode("input", {
-						"onUpdate:modelValue": _cache[1] || (_cache[1] = ($event) => key.value = $event),
-						class: "ai-input ai-mono",
-						type: visible.value ? "text" : "password",
-						placeholder: unref(t)("connections.keyPlaceholder"),
-						"aria-label": unref(t)("connections.keyPlaceholder"),
-						autocomplete: "off",
-						spellcheck: "false",
-						disabled: busy.value
-					}, null, 8, _hoisted_12$2), [[vModelDynamic, key.value]]),
-					withDirectives((openBlock(), createElementBlock("button", {
+				__props.connection.description ? (openBlock(), createElementBlock("p", _hoisted_9$3, toDisplayString(__props.connection.description), 1)) : createCommentVNode("", true),
+				__props.connection.warning ? (openBlock(), createElementBlock("p", _hoisted_10$3, toDisplayString(__props.connection.warning), 1)) : createCommentVNode("", true),
+				createVNode(AiKeyList_default, {
+					keys: __props.pool.keys,
+					t: unref(t),
+					locale: __props.ai.locale(),
+					busy: busy.value,
+					add,
+					onToggle: _cache[0] || (_cache[0] = (id, enabled) => act(() => __props.keys.updateKey(service.value, id, { enabled }))),
+					onRemove: _cache[1] || (_cache[1] = (id) => act(() => __props.keys.removeKey(service.value, id)))
+				}, null, 8, [
+					"keys",
+					"t",
+					"locale",
+					"busy"
+				]),
+				createElementVNode("details", _hoisted_11$3, [
+					createElementVNode("summary", null, [createVNode(unref(ChevronRight), {
+						class: "ai-settings-chevron",
+						size: 14,
+						"aria-hidden": "true"
+					}), createTextVNode(" " + toDisplayString(unref(t)("serviceSettings.title")), 1)]),
+					createVNode(AiServiceSettings_default, {
+						modelValue: draft.value,
+						"onUpdate:modelValue": _cache[2] || (_cache[2] = ($event) => draft.value = $event),
+						t: unref(t),
+						id: `ai-pool-${__props.connection.id}`,
+						uses: uses.value,
+						"docs-url": __props.connection.docsUrl,
+						onValid: _cache[3] || (_cache[3] = ($event) => valid.value = $event)
+					}, null, 8, [
+						"modelValue",
+						"t",
+						"id",
+						"uses",
+						"docs-url"
+					]),
+					createElementVNode("div", _hoisted_12$3, [createElementVNode("button", {
 						type: "button",
-						class: "ai-icon-btn",
-						"aria-label": visible.value ? unref(t)("connections.hideKey") : unref(t)("connections.showKey"),
-						"aria-pressed": visible.value,
-						disabled: busy.value,
-						onClick: _cache[2] || (_cache[2] = ($event) => visible.value = !visible.value)
-					}, [visible.value ? (openBlock(), createBlock(unref(EyeOff), { key: 0 })) : (openBlock(), createBlock(unref(Eye), { key: 1 }))], 8, _hoisted_13$2)), [[unref(vTooltip), visible.value ? unref(t)("connections.hideKey") : unref(t)("connections.showKey")]]),
-					createElementVNode("button", {
-						type: "submit",
-						class: "ai-btn ai-sm",
-						disabled: busy.value || !key.value.trim()
-					}, [busy.value ? (openBlock(), createElementBlock("span", _hoisted_15$2)) : createCommentVNode("", true), createTextVNode(toDisplayString(busy.value ? unref(t)("connections.saving") : unref(t)("connections.save")), 1)], 8, _hoisted_14$2)
-				], 32)) : createCommentVNode("", true),
-				modelCount.value !== null ? (openBlock(), createElementBlock("p", _hoisted_16$2, toDisplayString(unref(t)("connections.testSuccess", { count: modelCount.value })), 1)) : createCommentVNode("", true),
-				error.value ? (openBlock(), createElementBlock("p", _hoisted_17$2, toDisplayString(error.value), 1)) : createCommentVNode("", true)
+						class: "ai-btn ai-sm ai-primary",
+						disabled: busy.value || !dirty.value || !valid.value,
+						onClick: saveSettings
+					}, toDisplayString(unref(t)("connections.save")), 9, _hoisted_13$3), saved.value && !dirty.value ? (openBlock(), createElementBlock("span", _hoisted_14$3, toDisplayString(unref(t)("serviceSettings.saved")), 1)) : createCommentVNode("", true)])
+				]),
+				error.value ? (openBlock(), createElementBlock("p", _hoisted_15$3, toDisplayString(error.value), 1)) : createCommentVNode("", true)
 			]);
 		};
 	}
@@ -8732,45 +10038,45 @@ function clipboardSignInCode(text) {
 	return /^https?:\/\/\S+[?&]code=/.test(s) ? pastedSignInCode(s) : null;
 }
 // src/components/AiLoginCard.vue?vue&type=script&setup=true&lang.ts
-var _hoisted_1$1 = { class: "ai-card" };
-var _hoisted_2$1 = { class: "ai-card-row" };
-var _hoisted_3$1 = { class: "ai-card-name" };
-var _hoisted_4$1 = { class: "ai-card-title" };
-var _hoisted_5$1 = ["disabled"];
-var _hoisted_6$1 = {
+var _hoisted_1$2 = { class: "ai-card" };
+var _hoisted_2$2 = { class: "ai-card-row" };
+var _hoisted_3$2 = { class: "ai-card-name" };
+var _hoisted_4$2 = { class: "ai-card-title" };
+var _hoisted_5$2 = ["disabled"];
+var _hoisted_6$2 = {
 	key: 0,
 	class: "ai-spinner"
 };
-var _hoisted_7$1 = {
+var _hoisted_7$2 = {
 	key: 0,
 	class: "ai-card-desc"
 };
-var _hoisted_8$1 = {
+var _hoisted_8$2 = {
 	key: 1,
 	class: "ai-card-warning",
 	role: "note"
 };
-var _hoisted_9$1 = {
+var _hoisted_9$2 = {
 	key: 2,
 	class: "ai-card-flow"
 };
-var _hoisted_10$1 = { class: "ai-card-hint" };
-var _hoisted_11$1 = { class: "ai-device" };
-var _hoisted_12$1 = { class: "ai-device-code" };
-var _hoisted_13$1 = { class: "ai-card-wait" };
-var _hoisted_14$1 = {
+var _hoisted_10$2 = { class: "ai-card-hint" };
+var _hoisted_11$2 = { class: "ai-device" };
+var _hoisted_12$2 = { class: "ai-device-code" };
+var _hoisted_13$2 = { class: "ai-card-wait" };
+var _hoisted_14$2 = {
 	key: 3,
 	class: "ai-card-flow"
 };
-var _hoisted_15$1 = { class: "ai-card-hint" };
-var _hoisted_16$1 = { class: "ai-paste" };
-var _hoisted_17$1 = ["placeholder", "aria-label"];
-var _hoisted_18$1 = {
+var _hoisted_15$2 = { class: "ai-card-hint" };
+var _hoisted_16$2 = { class: "ai-paste" };
+var _hoisted_17$2 = ["placeholder", "aria-label"];
+var _hoisted_18$2 = {
 	key: 0,
 	class: "ai-spinner"
 };
-var _hoisted_19$1 = ["href"];
-var _hoisted_20$1 = {
+var _hoisted_19$2 = ["href"];
+var _hoisted_20$2 = {
 	key: 4,
 	class: "ai-card-error"
 };
@@ -8917,8 +10223,8 @@ var AiLoginCard_default = /* @__PURE__ */ defineComponent({
 		}
 		onBeforeUnmount(reset);
 		return (_ctx, _cache) => {
-			return openBlock(), createElementBlock("div", _hoisted_1$1, [
-				createElementVNode("div", _hoisted_2$1, [createElementVNode("div", _hoisted_3$1, [createElementVNode("span", _hoisted_4$1, toDisplayString(__props.connection.name), 1), createElementVNode("span", { class: normalizeClass(["ai-card-status ai-truncate", { "ai-on": __props.connection.connected }]) }, toDisplayString(__props.connection.connected ? __props.connection.account || unref(t)("connections.connected") : __props.connection.note || unref(t)("connections.notConnected")), 3)]), __props.connection.connected ? (openBlock(), createElementBlock(Fragment, { key: 0 }, [flow.value.kind === "confirm-logout" ? (openBlock(), createElementBlock(Fragment, { key: 0 }, [createElementVNode("button", {
+			return openBlock(), createElementBlock("div", _hoisted_1$2, [
+				createElementVNode("div", _hoisted_2$2, [createElementVNode("div", _hoisted_3$2, [createElementVNode("span", _hoisted_4$2, toDisplayString(__props.connection.name), 1), createElementVNode("span", { class: normalizeClass(["ai-card-status ai-truncate", { "ai-on": __props.connection.connected }]) }, toDisplayString(__props.connection.connected ? __props.connection.account || unref(t)("connections.connected") : __props.connection.note || unref(t)("connections.notConnected")), 3)]), __props.connection.connected ? (openBlock(), createElementBlock(Fragment, { key: 0 }, [flow.value.kind === "confirm-logout" ? (openBlock(), createElementBlock(Fragment, { key: 0 }, [createElementVNode("button", {
 					type: "button",
 					class: "ai-btn ai-sm ai-danger",
 					onClick: logout
@@ -8937,18 +10243,18 @@ var AiLoginCard_default = /* @__PURE__ */ defineComponent({
 					class: "ai-btn ai-sm",
 					disabled: flow.value.kind === "starting" || !unref(backend).startLogin,
 					onClick: begin
-				}, [flow.value.kind === "starting" ? (openBlock(), createElementBlock("span", _hoisted_6$1)) : createCommentVNode("", true), createTextVNode(toDisplayString(unref(t)("connections.signIn")), 1)], 8, _hoisted_5$1)) : withDirectives((openBlock(), createElementBlock("button", {
+				}, [flow.value.kind === "starting" ? (openBlock(), createElementBlock("span", _hoisted_6$2)) : createCommentVNode("", true), createTextVNode(toDisplayString(unref(t)("connections.signIn")), 1)], 8, _hoisted_5$2)) : withDirectives((openBlock(), createElementBlock("button", {
 					key: 2,
 					type: "button",
 					class: "ai-icon-btn",
 					onClick: reset
 				}, [createVNode(unref(X))])), [[unref(vTooltip), unref(t)("connections.cancel")]])]),
-				__props.connection.description ? (openBlock(), createElementBlock("p", _hoisted_7$1, toDisplayString(__props.connection.description), 1)) : createCommentVNode("", true),
-				__props.connection.warning ? (openBlock(), createElementBlock("p", _hoisted_8$1, toDisplayString(__props.connection.warning), 1)) : createCommentVNode("", true),
-				flow.value.kind === "device" ? (openBlock(), createElementBlock("div", _hoisted_9$1, [
-					createElementVNode("p", _hoisted_10$1, toDisplayString(unref(t)("connections.deviceStep", { name: vendor.value })), 1),
-					createElementVNode("div", _hoisted_11$1, [
-						createElementVNode("span", _hoisted_12$1, toDisplayString(flow.value.code), 1),
+				__props.connection.description ? (openBlock(), createElementBlock("p", _hoisted_7$2, toDisplayString(__props.connection.description), 1)) : createCommentVNode("", true),
+				__props.connection.warning ? (openBlock(), createElementBlock("p", _hoisted_8$2, toDisplayString(__props.connection.warning), 1)) : createCommentVNode("", true),
+				flow.value.kind === "device" ? (openBlock(), createElementBlock("div", _hoisted_9$2, [
+					createElementVNode("p", _hoisted_10$2, toDisplayString(unref(t)("connections.deviceStep", { name: vendor.value })), 1),
+					createElementVNode("div", _hoisted_11$2, [
+						createElementVNode("span", _hoisted_12$2, toDisplayString(flow.value.code), 1),
 						withDirectives((openBlock(), createElementBlock("button", {
 							type: "button",
 							class: "ai-icon-btn ai-sm",
@@ -8960,8 +10266,8 @@ var AiLoginCard_default = /* @__PURE__ */ defineComponent({
 							onClick: openDevice
 						}, [createVNode(unref(ExternalLink)), createTextVNode(toDisplayString(unref(t)("connections.open", { name: vendor.value })), 1)])
 					]),
-					createElementVNode("p", _hoisted_13$1, [_cache[5] || (_cache[5] = createElementVNode("span", { class: "ai-spinner" }, null, -1)), createTextVNode(toDisplayString(unref(t)("connections.waiting")), 1)])
-				])) : flow.value.kind === "paste" ? (openBlock(), createElementBlock("div", _hoisted_14$1, [createElementVNode("p", _hoisted_15$1, toDisplayString(flow.value.hint || unref(t)("connections.pasteStep", { name: vendor.value })), 1), createElementVNode("div", _hoisted_16$1, [withDirectives(createElementVNode("input", {
+					createElementVNode("p", _hoisted_13$2, [_cache[5] || (_cache[5] = createElementVNode("span", { class: "ai-spinner" }, null, -1)), createTextVNode(toDisplayString(unref(t)("connections.waiting")), 1)])
+				])) : flow.value.kind === "paste" ? (openBlock(), createElementBlock("div", _hoisted_14$2, [createElementVNode("p", _hoisted_15$2, toDisplayString(flow.value.hint || unref(t)("connections.pasteStep", { name: vendor.value })), 1), createElementVNode("div", _hoisted_16$2, [withDirectives(createElementVNode("input", {
 					"onUpdate:modelValue": _cache[2] || (_cache[2] = ($event) => pasted.value = $event),
 					class: "ai-input ai-mono",
 					placeholder: unref(t)("connections.pastePlaceholder"),
@@ -8971,7 +10277,7 @@ var AiLoginCard_default = /* @__PURE__ */ defineComponent({
 					spellcheck: "false",
 					onInput,
 					onKeydown: _cache[3] || (_cache[3] = withKeys(withModifiers(($event) => unref(pastedSignInCode)(pasted.value) && submit(unref(pastedSignInCode)(pasted.value)), ["prevent"]), ["enter"]))
-				}, null, 40, _hoisted_17$1), [[vModelText, pasted.value]]), busy.value ? (openBlock(), createElementBlock("span", _hoisted_18$1)) : (openBlock(), createElementBlock(Fragment, { key: 1 }, [withDirectives((openBlock(), createElementBlock("button", {
+				}, null, 40, _hoisted_17$2), [[vModelText, pasted.value]]), busy.value ? (openBlock(), createElementBlock("span", _hoisted_18$2)) : (openBlock(), createElementBlock(Fragment, { key: 1 }, [withDirectives((openBlock(), createElementBlock("button", {
 					type: "button",
 					class: "ai-icon-btn ai-sm",
 					onClick: _cache[4] || (_cache[4] = ($event) => readClipboard(false))
@@ -8980,130 +10286,151 @@ var AiLoginCard_default = /* @__PURE__ */ defineComponent({
 					target: "_blank",
 					rel: "noopener",
 					class: "ai-icon-btn ai-sm"
-				}, [createVNode(unref(ExternalLink))], 8, _hoisted_19$1)), [[unref(vTooltip), unref(t)("connections.open", { name: vendor.value })]])], 64))])])) : createCommentVNode("", true),
-				error.value ? (openBlock(), createElementBlock("p", _hoisted_20$1, toDisplayString(error.value), 1)) : createCommentVNode("", true)
+				}, [createVNode(unref(ExternalLink))], 8, _hoisted_19$2)), [[unref(vTooltip), unref(t)("connections.open", { name: vendor.value })]])], 64))])])) : createCommentVNode("", true),
+				error.value ? (openBlock(), createElementBlock("p", _hoisted_20$2, toDisplayString(error.value), 1)) : createCommentVNode("", true)
 			]);
 		};
 	}
 });
 // src/components/AiSettings.vue?vue&type=script&setup=true&lang.ts
-var _hoisted_1 = { class: "ai-root ai-settings" };
-var _hoisted_2 = {
+var _hoisted_1$1 = { class: "ai-root ai-settings" };
+var _hoisted_2$1 = {
 	key: 0,
 	class: "ai-settings-loading"
 };
-var _hoisted_3 = {
+var _hoisted_3$1 = {
 	key: 0,
 	class: "ai-card-error"
 };
-var _hoisted_4 = {
+var _hoisted_4$1 = {
 	key: 1,
 	class: "ai-settings-hint"
 };
-var _hoisted_5 = {
+var _hoisted_5$1 = {
 	key: 2,
 	class: "ai-settings-section"
 };
-var _hoisted_6 = { class: "ai-cards" };
-var _hoisted_7 = { class: "ai-card-row" };
-var _hoisted_8 = { class: "ai-card-name" };
-var _hoisted_9 = { class: "ai-card-title" };
-var _hoisted_10 = {
+var _hoisted_6$1 = { class: "ai-settings-hint" };
+var _hoisted_7$1 = { class: "ai-cards" };
+var _hoisted_8$1 = ["open"];
+var _hoisted_9$1 = ["title"];
+var _hoisted_10$1 = {
+	key: 0,
+	class: "ai-card-error",
+	role: "alert"
+};
+var _hoisted_11$1 = {
+	key: 1,
+	class: "ai-cards"
+};
+var _hoisted_12$1 = {
+	key: 1,
+	class: "ai-card"
+};
+var _hoisted_13$1 = { class: "ai-card-row" };
+var _hoisted_14$1 = { class: "ai-card-name" };
+var _hoisted_15$1 = { class: "ai-card-title" };
+var _hoisted_16$1 = {
 	key: 0,
 	class: "ai-card-desc"
 };
-var _hoisted_11 = {
+var _hoisted_17$1 = {
 	key: 1,
 	class: "ai-card-warning",
 	role: "note"
 };
-var _hoisted_12 = {
-	key: 3,
-	class: "ai-settings-section"
-};
-var _hoisted_13 = { class: "ai-settings-hint" };
-var _hoisted_14 = { class: "ai-cards" };
-var _hoisted_15 = ["open"];
-var _hoisted_16 = ["title"];
-var _hoisted_17 = {
-	key: 0,
-	class: "ai-cards"
-};
-var _hoisted_18 = {
-	key: 1,
+var _hoisted_18$1 = {
+	key: 2,
 	class: "ai-browser-keys-clear"
 };
-var _hoisted_19 = { class: "ai-settings-hint" };
-var _hoisted_20 = { class: "ai-model-row" };
-var _hoisted_21 = ["disabled"];
-var _hoisted_22 = {
+var _hoisted_19$1 = { class: "ai-settings-hint" };
+var _hoisted_20$1 = { class: "ai-model-row" };
+var _hoisted_21$1 = ["disabled"];
+var _hoisted_22$1 = {
 	key: 0,
 	class: "ai-spinner"
 };
-var _hoisted_23 = ["disabled"];
-var _hoisted_24 = {
+var _hoisted_23$1 = ["disabled"];
+var _hoisted_24$1 = {
 	key: 2,
 	class: "ai-card-error",
 	role: "alert"
 };
-var _hoisted_25 = {
+var _hoisted_25$1 = {
+	key: 4,
+	class: "ai-settings-section"
+};
+var _hoisted_26$1 = { class: "ai-cards" };
+var _hoisted_27$1 = { class: "ai-card-row" };
+var _hoisted_28$1 = { class: "ai-card-name" };
+var _hoisted_29$1 = { class: "ai-card-title" };
+var _hoisted_30$1 = {
+	key: 0,
+	class: "ai-card-desc"
+};
+var _hoisted_31 = {
+	key: 1,
+	class: "ai-card-warning",
+	role: "note"
+};
+var _hoisted_32 = {
 	key: 5,
 	class: "ai-settings-section"
 };
-var _hoisted_26 = { class: "ai-field" };
-var _hoisted_27 = { class: "ai-field-label" };
-var _hoisted_28 = ["aria-label"];
-var _hoisted_29 = ["aria-checked", "onClick"];
-var _hoisted_30 = {
+var _hoisted_33 = { class: "ai-field" };
+var _hoisted_34 = { class: "ai-field-label" };
+var _hoisted_35 = ["aria-label"];
+var _hoisted_36 = ["aria-checked", "onClick"];
+var _hoisted_37 = {
 	key: 0,
 	class: "ai-field"
 };
-var _hoisted_31 = {
+var _hoisted_38 = {
 	class: "ai-field-label",
 	for: "ai-settings-model"
 };
-var _hoisted_32 = { class: "ai-model-row" };
-var _hoisted_33 = ["value"];
-var _hoisted_34 = ["value"];
-var _hoisted_35 = ["value"];
-var _hoisted_36 = {
+var _hoisted_39 = { class: "ai-model-row" };
+var _hoisted_40 = ["value"];
+var _hoisted_41 = ["value"];
+var _hoisted_42 = ["value"];
+var _hoisted_43 = {
 	key: 0,
 	class: "ai-spinner"
 };
-var _hoisted_37 = ["placeholder", "aria-label"];
-var _hoisted_38 = ["disabled"];
-var _hoisted_39 = {
+var _hoisted_44 = ["placeholder", "aria-label"];
+var _hoisted_45 = ["disabled"];
+var _hoisted_46 = {
 	key: 0,
 	class: "ai-card-error"
 };
-var _hoisted_40 = {
+var _hoisted_47 = {
 	key: 1,
 	class: "ai-field"
 };
-var _hoisted_41 = {
+var _hoisted_48 = {
 	class: "ai-field-label",
 	for: "ai-settings-image"
 };
-var _hoisted_42 = ["value"];
-var _hoisted_43 = { value: "" };
-var _hoisted_44 = ["label"];
-var _hoisted_45 = ["value"];
-var _hoisted_46 = {
-	key: 2,
-	class: "ai-field"
-};
-var _hoisted_47 = {
-	class: "ai-field-label",
-	for: "ai-settings-speech"
-};
-var _hoisted_48 = { class: "ai-model-row" };
 var _hoisted_49 = ["value"];
 var _hoisted_50 = { value: "" };
 var _hoisted_51 = ["label"];
 var _hoisted_52 = ["value"];
-var _hoisted_53 = ["aria-label", "value"];
-var _hoisted_54 = ["value"];
-var _hoisted_55 = { class: "ai-field ai-switches" };
+var _hoisted_53 = {
+	key: 2,
+	class: "ai-field"
+};
+var _hoisted_54 = {
+	class: "ai-field-label",
+	for: "ai-settings-speech"
+};
+var _hoisted_55 = { class: "ai-model-row" };
+var _hoisted_56 = ["value"];
+var _hoisted_57 = { value: "" };
+var _hoisted_58 = ["label"];
+var _hoisted_59 = ["value"];
+var _hoisted_60 = ["aria-label", "value"];
+var _hoisted_61 = ["value"];
+var _hoisted_62 = { class: "ai-field ai-switches" };
 // src/components/AiSettings.vue
 var AiSettings_default = /* @__PURE__ */ defineComponent({
 	__name: "AiSettings",
@@ -9112,12 +10439,20 @@ var AiSettings_default = /* @__PURE__ */ defineComponent({
 		const ai = useAiInstance(__props);
 		const t = ai.t;
 		const state = ai.state;
+		const backend = ai.options.backend;
+		const keyPools = hasKeyPools(backend) ? backend : null;
 		const visible = computed(() => state.connections.filter((c) => c.enabled || c.connected));
 		const subscriptions = computed(() => visible.value.filter((c) => c.kind === "subscription"));
 		const keys = computed(() => visible.value.filter((c) => c.kind === "key"));
-		const sites = computed(() => visible.value.filter((c) => c.kind === "site"));
-		const usable = computed(() => state.connections.filter((c) => c.enabled && c.connected));
+		const keyCards = computed(() => keys.value.map((c) => ({
+			c,
+			pool: keyPools ? pools.value[c.id] : void 0
+		})));
+		const sites = computed(() => state.connections.filter((c) => c.kind === "site"));
+		const usable = computed(() => usableConnections(state.connections));
 		const models = computed(() => ai.connection ? state.models[ai.connection.id] : void 0);
+		const pools = ref({});
+		const poolsError = ref("");
 		const customModel = ref("");
 		const confirmingClear = ref(false);
 		const clearing = ref(false);
@@ -9126,13 +10461,27 @@ var AiSettings_default = /* @__PURE__ */ defineComponent({
 		watch(() => state.connectionsLoaded && !subscriptions.value.length, (open) => {
 			if (open) keysOpen.value = true;
 		}, { immediate: true });
+		async function loadPools() {
+			if (!keyPools) return;
+			try {
+				pools.value = await keyPools.pools();
+				poolsError.value = "";
+			} catch (e) {
+				poolsError.value = errorText(e);
+			}
+		}
+		async function poolChanged() {
+			await ai.refreshConnections();
+			await loadPools();
+		}
+		watch(() => state.connections, loadPools);
 		async function clearBrowserKeys() {
-			if (!ai.options.backend.clearBrowserKeys || clearing.value) return;
+			if (!backend.clearBrowserKeys || clearing.value) return;
 			clearing.value = true;
 			clearError.value = "";
 			try {
-				await ai.options.backend.clearBrowserKeys();
-				await ai.refreshConnections();
+				await backend.clearBrowserKeys();
+				await poolChanged();
 				confirmingClear.value = false;
 			} catch (e) {
 				clearError.value = errorText(e);
@@ -9181,24 +10530,14 @@ var AiSettings_default = /* @__PURE__ */ defineComponent({
 		watch(() => ai.connection?.id, (id) => id && void ai.loadModels(id), { immediate: true });
 		onMounted(() => void ai.init().then(() => ai.refreshConnections()));
 		return (_ctx, _cache) => {
-			return openBlock(), createElementBlock("div", _hoisted_1, [
+			return openBlock(), createElementBlock("div", _hoisted_1$1, [
 				renderSlot(_ctx.$slots, "before"),
-				!unref(state).connectionsLoaded ? (openBlock(), createElementBlock("div", _hoisted_2, [..._cache[9] || (_cache[9] = [createElementVNode("span", { class: "ai-spinner" }, null, -1)])])) : (openBlock(), createElementBlock(Fragment, { key: 1 }, [
-					unref(state).connectionsError ? (openBlock(), createElementBlock("p", _hoisted_3, toDisplayString(unref(state).connectionsError), 1)) : !visible.value.length ? (openBlock(), createElementBlock("p", _hoisted_4, toDisplayString(unref(t)("connections.noConnections")), 1)) : createCommentVNode("", true),
-					sites.value.length ? (openBlock(), createElementBlock("section", _hoisted_5, [createElementVNode("h3", null, toDisplayString(unref(t)("connections.site")), 1), createElementVNode("div", _hoisted_6, [(openBlock(true), createElementBlock(Fragment, null, renderList(sites.value, (c) => {
-						return openBlock(), createElementBlock("div", {
-							key: c.id,
-							class: "ai-card"
-						}, [
-							createElementVNode("div", _hoisted_7, [createElementVNode("div", _hoisted_8, [createElementVNode("span", _hoisted_9, toDisplayString(c.name), 1), createElementVNode("span", { class: normalizeClass(["ai-card-status ai-truncate", { "ai-on": c.connected }]) }, toDisplayString(c.note || (c.connected ? unref(t)("connections.connected") : unref(t)("connections.notConnected"))), 3)])]),
-							c.description ? (openBlock(), createElementBlock("p", _hoisted_10, toDisplayString(c.description), 1)) : createCommentVNode("", true),
-							c.warning ? (openBlock(), createElementBlock("p", _hoisted_11, toDisplayString(c.warning), 1)) : createCommentVNode("", true)
-						]);
-					}), 128))])])) : createCommentVNode("", true),
-					subscriptions.value.length ? (openBlock(), createElementBlock("section", _hoisted_12, [
+				!unref(state).connectionsLoaded ? (openBlock(), createElementBlock("div", _hoisted_2$1, [..._cache[9] || (_cache[9] = [createElementVNode("span", { class: "ai-spinner" }, null, -1)])])) : (openBlock(), createElementBlock(Fragment, { key: 1 }, [
+					unref(state).connectionsError ? (openBlock(), createElementBlock("p", _hoisted_3$1, toDisplayString(unref(state).connectionsError), 1)) : !visible.value.length && !sites.value.length ? (openBlock(), createElementBlock("p", _hoisted_4$1, toDisplayString(unref(t)("connections.noConnections")), 1)) : createCommentVNode("", true),
+					subscriptions.value.length ? (openBlock(), createElementBlock("section", _hoisted_5$1, [
 						createElementVNode("h3", null, toDisplayString(unref(t)("connections.subscriptions")), 1),
-						createElementVNode("p", _hoisted_13, toDisplayString(unref(t)("connections.subscriptionsHint")), 1),
-						createElementVNode("div", _hoisted_14, [(openBlock(true), createElementBlock(Fragment, null, renderList(subscriptions.value, (c) => {
+						createElementVNode("p", _hoisted_6$1, toDisplayString(unref(t)("connections.subscriptionsHint")), 1),
+						createElementVNode("div", _hoisted_7$1, [(openBlock(true), createElementBlock(Fragment, null, renderList(subscriptions.value, (c) => {
 							return openBlock(), createBlock(AiLoginCard_default, {
 								key: c.id,
 								connection: c,
@@ -9206,8 +10545,8 @@ var AiSettings_default = /* @__PURE__ */ defineComponent({
 							}, null, 8, ["connection", "ai"]);
 						}), 128))])
 					])) : createCommentVNode("", true),
-					keys.value.length || unref(ai).options.backend.clearBrowserKeys ? (openBlock(), createElementBlock("details", {
-						key: 4,
+					keys.value.length || unref(backend).clearBrowserKeys ? (openBlock(), createElementBlock("details", {
+						key: 3,
 						class: "ai-settings-section ai-settings-keys",
 						open: keysOpen.value,
 						onToggle: _cache[2] || (_cache[2] = ($event) => keysOpen.value = $event.target.open)
@@ -9216,34 +10555,57 @@ var AiSettings_default = /* @__PURE__ */ defineComponent({
 							class: "ai-settings-chevron",
 							size: 14,
 							"aria-hidden": "true"
-						}), createElementVNode("h3", null, toDisplayString(unref(t)("connections.keys")), 1)], 8, _hoisted_16),
-						keys.value.length ? (openBlock(), createElementBlock("div", _hoisted_17, [(openBlock(true), createElementBlock(Fragment, null, renderList(keys.value, (c) => {
-							return openBlock(), createBlock(AiKeyCard_default, {
-								key: c.id,
+						}), createElementVNode("h3", null, toDisplayString(unref(t)("connections.keys")), 1)], 8, _hoisted_9$1),
+						poolsError.value ? (openBlock(), createElementBlock("p", _hoisted_10$1, toDisplayString(poolsError.value), 1)) : createCommentVNode("", true),
+						keys.value.length ? (openBlock(), createElementBlock("div", _hoisted_11$1, [(openBlock(true), createElementBlock(Fragment, null, renderList(keyCards.value, ({ c, pool }) => {
+							return openBlock(), createElementBlock(Fragment, { key: c.id }, [unref(keyPools) && pool ? (openBlock(), createBlock(AiKeyPoolCard_default, {
+								key: 0,
 								connection: c,
-								ai: unref(ai)
-							}, null, 8, ["connection", "ai"]);
+								pool,
+								keys: unref(keyPools),
+								ai: unref(ai),
+								onChanged: poolChanged
+							}, null, 8, [
+								"connection",
+								"pool",
+								"keys",
+								"ai"
+							])) : (openBlock(), createElementBlock("div", _hoisted_12$1, [
+								createElementVNode("div", _hoisted_13$1, [createElementVNode("div", _hoisted_14$1, [createElementVNode("span", _hoisted_15$1, toDisplayString(c.name), 1), createElementVNode("span", { class: normalizeClass(["ai-card-status ai-truncate", { "ai-on": c.connected }]) }, toDisplayString(c.connected ? c.account || unref(t)("connections.connected") : c.note || unref(t)("connections.notConnected")), 3)])]),
+								c.description ? (openBlock(), createElementBlock("p", _hoisted_16$1, toDisplayString(c.description), 1)) : createCommentVNode("", true),
+								c.warning ? (openBlock(), createElementBlock("p", _hoisted_17$1, toDisplayString(c.warning), 1)) : createCommentVNode("", true)
+							]))], 64);
 						}), 128))])) : createCommentVNode("", true),
-						unref(ai).options.backend.clearBrowserKeys ? (openBlock(), createElementBlock("div", _hoisted_18, [confirmingClear.value ? (openBlock(), createElementBlock(Fragment, { key: 0 }, [createElementVNode("p", _hoisted_19, toDisplayString(unref(t)("connections.clearBrowserKeysConfirm")), 1), createElementVNode("div", _hoisted_20, [createElementVNode("button", {
+						unref(backend).clearBrowserKeys ? (openBlock(), createElementBlock("div", _hoisted_18$1, [confirmingClear.value ? (openBlock(), createElementBlock(Fragment, { key: 0 }, [createElementVNode("p", _hoisted_19$1, toDisplayString(unref(t)("connections.clearBrowserKeysConfirm")), 1), createElementVNode("div", _hoisted_20$1, [createElementVNode("button", {
 							type: "button",
 							class: "ai-btn ai-sm ai-danger",
 							disabled: clearing.value,
 							onClick: clearBrowserKeys
-						}, [clearing.value ? (openBlock(), createElementBlock("span", _hoisted_22)) : createCommentVNode("", true), createTextVNode(toDisplayString(unref(t)("connections.clearBrowserKeys")), 1)], 8, _hoisted_21), createElementVNode("button", {
+						}, [clearing.value ? (openBlock(), createElementBlock("span", _hoisted_22$1)) : createCommentVNode("", true), createTextVNode(toDisplayString(unref(t)("connections.clearBrowserKeys")), 1)], 8, _hoisted_21$1), createElementVNode("button", {
 							type: "button",
 							class: "ai-btn ai-sm",
 							disabled: clearing.value,
 							onClick: _cache[0] || (_cache[0] = ($event) => confirmingClear.value = false)
-						}, toDisplayString(unref(t)("connections.cancel")), 9, _hoisted_23)])], 64)) : (openBlock(), createElementBlock("button", {
+						}, toDisplayString(unref(t)("connections.cancel")), 9, _hoisted_23$1)])], 64)) : (openBlock(), createElementBlock("button", {
 							key: 1,
 							type: "button",
 							class: "ai-btn ai-ghost ai-sm ai-danger",
 							onClick: _cache[1] || (_cache[1] = ($event) => confirmingClear.value = true)
-						}, toDisplayString(unref(t)("connections.clearBrowserKeys")), 1)), clearError.value ? (openBlock(), createElementBlock("p", _hoisted_24, toDisplayString(clearError.value), 1)) : createCommentVNode("", true)])) : createCommentVNode("", true)
-					], 40, _hoisted_15)) : createCommentVNode("", true),
-					usable.value.length ? (openBlock(), createElementBlock("section", _hoisted_25, [
+						}, toDisplayString(unref(t)("connections.clearBrowserKeys")), 1)), clearError.value ? (openBlock(), createElementBlock("p", _hoisted_24$1, toDisplayString(clearError.value), 1)) : createCommentVNode("", true)])) : createCommentVNode("", true)
+					], 40, _hoisted_8$1)) : createCommentVNode("", true),
+					sites.value.length ? (openBlock(), createElementBlock("section", _hoisted_25$1, [createElementVNode("h3", null, toDisplayString(unref(t)("connections.site")), 1), createElementVNode("div", _hoisted_26$1, [(openBlock(true), createElementBlock(Fragment, null, renderList(sites.value, (c) => {
+						return openBlock(), createElementBlock("div", {
+							key: c.id,
+							class: "ai-card"
+						}, [
+							createElementVNode("div", _hoisted_27$1, [createElementVNode("div", _hoisted_28$1, [createElementVNode("span", _hoisted_29$1, toDisplayString(c.name), 1), createElementVNode("span", { class: normalizeClass(["ai-card-status ai-truncate", { "ai-on": c.enabled && c.connected }]) }, toDisplayString(c.note || (!c.enabled ? unref(t)("connections.siteDenied") : c.connected ? unref(t)("connections.siteAllowed") : unref(t)("connections.notConnected"))), 3)])]),
+							c.description ? (openBlock(), createElementBlock("p", _hoisted_30$1, toDisplayString(c.description), 1)) : createCommentVNode("", true),
+							c.warning ? (openBlock(), createElementBlock("p", _hoisted_31, toDisplayString(c.warning), 1)) : createCommentVNode("", true)
+						]);
+					}), 128))])])) : createCommentVNode("", true),
+					usable.value.length ? (openBlock(), createElementBlock("section", _hoisted_32, [
 						createElementVNode("h3", null, toDisplayString(unref(t)("connections.assistant")), 1),
-						createElementVNode("div", _hoisted_26, [createElementVNode("span", _hoisted_27, toDisplayString(unref(t)("connections.provider")), 1), createElementVNode("div", {
+						createElementVNode("div", _hoisted_33, [createElementVNode("span", _hoisted_34, toDisplayString(unref(t)("connections.provider")), 1), createElementVNode("div", {
 							class: "ai-segments",
 							role: "radiogroup",
 							"aria-label": unref(t)("connections.provider")
@@ -9255,11 +10617,11 @@ var AiSettings_default = /* @__PURE__ */ defineComponent({
 								class: "ai-segment",
 								"aria-checked": c.id === unref(ai).connection?.id,
 								onClick: ($event) => unref(ai).select(c.id)
-							}, toDisplayString(c.name), 9, _hoisted_29);
-						}), 128))], 8, _hoisted_28)]),
-						unref(ai).connection ? (openBlock(), createElementBlock("div", _hoisted_30, [
-							createElementVNode("label", _hoisted_31, toDisplayString(unref(t)("connections.model")), 1),
-							createElementVNode("div", _hoisted_32, [createElementVNode("select", {
+							}, toDisplayString(c.name), 9, _hoisted_36);
+						}), 128))], 8, _hoisted_35)]),
+						unref(ai).connection ? (openBlock(), createElementBlock("div", _hoisted_37, [
+							createElementVNode("label", _hoisted_38, toDisplayString(unref(t)("connections.model")), 1),
+							createElementVNode("div", _hoisted_39, [createElementVNode("select", {
 								id: "ai-settings-model",
 								class: "ai-input",
 								value: unref(ai).model,
@@ -9267,12 +10629,12 @@ var AiSettings_default = /* @__PURE__ */ defineComponent({
 							}, [!models.value?.items.some((m) => m.id === unref(ai).model) ? (openBlock(), createElementBlock("option", {
 								key: 0,
 								value: unref(ai).model
-							}, toDisplayString(unref(ai).model || unref(t)("model.choose")), 9, _hoisted_34)) : createCommentVNode("", true), (openBlock(true), createElementBlock(Fragment, null, renderList(models.value?.items ?? [], (m) => {
+							}, toDisplayString(unref(ai).model || unref(t)("model.choose")), 9, _hoisted_41)) : createCommentVNode("", true), (openBlock(true), createElementBlock(Fragment, null, renderList(models.value?.items ?? [], (m) => {
 								return openBlock(), createElementBlock("option", {
 									key: m.id,
 									value: m.id
-								}, toDisplayString(m.name || m.id), 9, _hoisted_35);
-							}), 128))], 40, _hoisted_33), models.value?.loading ? (openBlock(), createElementBlock("span", _hoisted_36)) : createCommentVNode("", true)]),
+								}, toDisplayString(m.name || m.id), 9, _hoisted_42);
+							}), 128))], 40, _hoisted_40), models.value?.loading ? (openBlock(), createElementBlock("span", _hoisted_43)) : createCommentVNode("", true)]),
 							createElementVNode("form", {
 								class: "ai-model-row",
 								onSubmit: withModifiers(useCustom, ["prevent"])
@@ -9281,35 +10643,19 @@ var AiSettings_default = /* @__PURE__ */ defineComponent({
 								class: "ai-input",
 								placeholder: unref(t)("model.customPlaceholder"),
 								"aria-label": unref(t)("model.customPlaceholder")
-							}, null, 8, _hoisted_37), [[vModelText, customModel.value]]), createElementVNode("button", {
+							}, null, 8, _hoisted_44), [[vModelText, customModel.value]]), createElementVNode("button", {
 								type: "submit",
 								class: "ai-btn ai-sm",
 								disabled: !customModel.value.trim()
-							}, toDisplayString(unref(t)("connections.save")), 9, _hoisted_38)], 32),
-							models.value?.error ? (openBlock(), createElementBlock("p", _hoisted_39, toDisplayString(models.value.error), 1)) : createCommentVNode("", true)
+							}, toDisplayString(unref(t)("connections.save")), 9, _hoisted_45)], 32),
+							models.value?.error ? (openBlock(), createElementBlock("p", _hoisted_46, toDisplayString(models.value.error), 1)) : createCommentVNode("", true)
 						])) : createCommentVNode("", true),
-						imageGroups.value.length ? (openBlock(), createElementBlock("div", _hoisted_40, [createElementVNode("label", _hoisted_41, toDisplayString(unref(t)("media.images")), 1), createElementVNode("select", {
+						imageGroups.value.length ? (openBlock(), createElementBlock("div", _hoisted_47, [createElementVNode("label", _hoisted_48, toDisplayString(unref(t)("media.images")), 1), createElementVNode("select", {
 							id: "ai-settings-image",
 							class: "ai-input",
 							value: imageValue.value,
 							onChange: _cache[4] || (_cache[4] = ($event) => pickMedia($event, unref(ai).selectImageModel))
-						}, [createElementVNode("option", _hoisted_43, toDisplayString(unref(t)("media.off")), 1), (openBlock(true), createElementBlock(Fragment, null, renderList(imageGroups.value, (g) => {
-							return openBlock(), createElementBlock("optgroup", {
-								key: g.connection.id,
-								label: g.connection.name
-							}, [(openBlock(true), createElementBlock(Fragment, null, renderList(g.items, (m) => {
-								return openBlock(), createElementBlock("option", {
-									key: m.id,
-									value: choiceKey(g.connection.id, m.id)
-								}, toDisplayString(m.name || m.id), 9, _hoisted_45);
-							}), 128))], 8, _hoisted_44);
-						}), 128))], 40, _hoisted_42)])) : createCommentVNode("", true),
-						speechGroups.value.length ? (openBlock(), createElementBlock("div", _hoisted_46, [createElementVNode("label", _hoisted_47, toDisplayString(unref(t)("media.speech")), 1), createElementVNode("div", _hoisted_48, [createElementVNode("select", {
-							id: "ai-settings-speech",
-							class: "ai-input",
-							value: speechValue.value,
-							onChange: _cache[5] || (_cache[5] = ($event) => pickMedia($event, unref(ai).selectSpeechModel))
-						}, [createElementVNode("option", _hoisted_50, toDisplayString(unref(t)("media.off")), 1), (openBlock(true), createElementBlock(Fragment, null, renderList(speechGroups.value, (g) => {
+						}, [createElementVNode("option", _hoisted_50, toDisplayString(unref(t)("media.off")), 1), (openBlock(true), createElementBlock(Fragment, null, renderList(imageGroups.value, (g) => {
 							return openBlock(), createElementBlock("optgroup", {
 								key: g.connection.id,
 								label: g.connection.name
@@ -9319,7 +10665,23 @@ var AiSettings_default = /* @__PURE__ */ defineComponent({
 									value: choiceKey(g.connection.id, m.id)
 								}, toDisplayString(m.name || m.id), 9, _hoisted_52);
 							}), 128))], 8, _hoisted_51);
-						}), 128))], 40, _hoisted_49), unref(ai).speechReady && unref(ai).speechVoices.length ? (openBlock(), createElementBlock("select", {
+						}), 128))], 40, _hoisted_49)])) : createCommentVNode("", true),
+						speechGroups.value.length ? (openBlock(), createElementBlock("div", _hoisted_53, [createElementVNode("label", _hoisted_54, toDisplayString(unref(t)("media.speech")), 1), createElementVNode("div", _hoisted_55, [createElementVNode("select", {
+							id: "ai-settings-speech",
+							class: "ai-input",
+							value: speechValue.value,
+							onChange: _cache[5] || (_cache[5] = ($event) => pickMedia($event, unref(ai).selectSpeechModel))
+						}, [createElementVNode("option", _hoisted_57, toDisplayString(unref(t)("media.off")), 1), (openBlock(true), createElementBlock(Fragment, null, renderList(speechGroups.value, (g) => {
+							return openBlock(), createElementBlock("optgroup", {
+								key: g.connection.id,
+								label: g.connection.name
+							}, [(openBlock(true), createElementBlock(Fragment, null, renderList(g.items, (m) => {
+								return openBlock(), createElementBlock("option", {
+									key: m.id,
+									value: choiceKey(g.connection.id, m.id)
+								}, toDisplayString(m.name || m.id), 9, _hoisted_59);
+							}), 128))], 8, _hoisted_58);
+						}), 128))], 40, _hoisted_56), unref(ai).speechReady && unref(ai).speechVoices.length ? (openBlock(), createElementBlock("select", {
 							key: 0,
 							class: "ai-input",
 							"aria-label": unref(t)("media.voice"),
@@ -9329,9 +10691,9 @@ var AiSettings_default = /* @__PURE__ */ defineComponent({
 							return openBlock(), createElementBlock("option", {
 								key: v,
 								value: v
-							}, toDisplayString(v), 9, _hoisted_54);
-						}), 128))], 40, _hoisted_53)) : createCommentVNode("", true)])])) : createCommentVNode("", true),
-						createElementVNode("div", _hoisted_55, [createVNode(AiSwitch_default, {
+							}, toDisplayString(v), 9, _hoisted_61);
+						}), 128))], 40, _hoisted_60)) : createCommentVNode("", true)])])) : createCommentVNode("", true),
+						createElementVNode("div", _hoisted_62, [createVNode(AiSwitch_default, {
 							modelValue: autoWrites.value,
 							"onUpdate:modelValue": _cache[7] || (_cache[7] = ($event) => autoWrites.value = $event),
 							label: unref(t)("connections.autoWrites")
@@ -9347,4 +10709,388 @@ var AiSettings_default = /* @__PURE__ */ defineComponent({
 		};
 	}
 });
-export { AI_KEY, AiChatLog_default as AiChatLog, AiComposer_default as AiComposer, AiError, AiHistory_default as AiHistory, AiMarkdown_default as AiMarkdown, AiModelSwitch_default as AiModelSwitch, AiResourcePreview_default as AiResourcePreview, AiSettings_default as AiSettings, AiSidebar_default as AiSidebar, DEFAULT_PREFERENCES, MCP_PROTOCOL_VERSION, McpError, SKILLS_EXTENSION, createAi, createBrowserKeys, createBrowserToolHost, createLocalConversationStore, createLocalPreferencesStore, createMcpClient, createServerBackend, declaresSkills, en, mergeBackends, renderMarkdown, resourceLinks, sanitizeHtml, sk, useAi };
+// src/components/AiSiteSettings.vue?vue&type=script&setup=true&lang.ts
+var _hoisted_1 = { class: "ai-root ai-settings ai-site-settings" };
+var _hoisted_2 = {
+	key: 0,
+	class: "ai-settings-loading"
+};
+var _hoisted_3 = {
+	key: 1,
+	class: "ai-model-row"
+};
+var _hoisted_4 = {
+	class: "ai-card-error",
+	role: "alert"
+};
+var _hoisted_5 = {
+	key: 0,
+	class: "ai-settings-section"
+};
+var _hoisted_6 = { class: "ai-settings-hint" };
+var _hoisted_7 = { class: "ai-cards" };
+var _hoisted_8 = { class: "ai-card ai-site-logins" };
+var _hoisted_9 = {
+	key: 0,
+	class: "ai-card-error",
+	role: "alert"
+};
+var _hoisted_10 = { class: "ai-settings-section" };
+var _hoisted_11 = { class: "ai-settings-hint" };
+var _hoisted_12 = { class: "ai-cards" };
+var _hoisted_13 = { class: "ai-card-row" };
+var _hoisted_14 = { class: "ai-card-name" };
+var _hoisted_15 = { class: "ai-card-title" };
+var _hoisted_16 = [
+	"aria-label",
+	"disabled",
+	"onClick"
+];
+var _hoisted_17 = {
+	key: 0,
+	class: "ai-spinner"
+};
+var _hoisted_18 = ["aria-label", "href"];
+var _hoisted_19 = ["aria-label", "href"];
+var _hoisted_20 = ["href"];
+var _hoisted_21 = {
+	key: 0,
+	class: "ai-card-desc ai-site-note"
+};
+var _hoisted_22 = ["href"];
+var _hoisted_23 = {
+	key: 1,
+	class: "ai-card-error",
+	role: "alert"
+};
+var _hoisted_24 = ["open"];
+var _hoisted_25 = { class: "ai-site-bar" };
+var _hoisted_26 = {
+	class: "ai-site-state",
+	role: "status"
+};
+var _hoisted_27 = ["disabled"];
+var _hoisted_28 = ["disabled"];
+var _hoisted_29 = {
+	key: 0,
+	class: "ai-spinner"
+};
+var _hoisted_30 = {
+	key: 1,
+	class: "ai-card-error ai-site-error",
+	role: "alert"
+};
+// src/components/AiSiteSettings.vue
+var AiSiteSettings_default = /* @__PURE__ */ defineComponent({
+	__name: "AiSiteSettings",
+	props: {
+		admin: {},
+		ai: {},
+		locale: {}
+	},
+	emits: ["saved"],
+	setup(__props, { emit: __emit }) {
+		const props = __props;
+		const emit = __emit;
+		const ai = props.ai ?? inject(AI_KEY, null);
+		const t = ai ? ai.t : createTranslator(() => props.locale).t;
+		const locale = () => ai?.locale() ?? (props.locale === "sk" ? "sk" : "en");
+		const baseline = ref(null);
+		const draft = ref(null);
+		const loadError = ref("");
+		const saving = ref(false);
+		const saveError = ref("");
+		const saved = ref(false);
+		const fields = ref({});
+		const checking = ref(null);
+		const checkError = reactive({});
+		const valid = reactive({});
+		let added = 0;
+		function toDraft(doc) {
+			const services = Object.fromEntries(KEY_SERVICES.map((s) => {
+				const site = doc.services[s];
+				return [s, {
+					keys: (site?.keys ?? []).map((k) => ({
+						id: k.id,
+						label: k.label,
+						hint: k.hint,
+						enabled: k.enabled,
+						status: k.status,
+						source: k.source,
+						env: k.source === "env" ? doc.env[s] ?? k.label : void 0
+					})),
+					settings: { ...site?.settings }
+				}];
+			}));
+			return {
+				logins: { ...doc.logins },
+				services
+			};
+		}
+		/** the PUT body. Saved keys go by id without a secret, new keys carry theirs. */
+		function toInput(d) {
+			const services = Object.fromEntries(KEY_SERVICES.map((s) => {
+				const { keys, settings } = d.services[s];
+				return [s, {
+					keys: keys.map((k) => k.pending ? {
+						label: k.label,
+						enabled: k.enabled,
+						secret: k.secret
+					} : {
+						id: k.id,
+						label: k.label,
+						enabled: k.enabled
+					}),
+					settings: toRaw(settings)
+				}];
+			}));
+			return {
+				logins: { ...d.logins },
+				services
+			};
+		}
+		const dirty = computed(() => !!draft.value && !!baseline.value && JSON.stringify(toInput(draft.value)) !== JSON.stringify(toInput(toDraft(baseline.value))));
+		const blocked = computed(() => KEY_SERVICES.some((s) => valid[s] === false));
+		function apply(doc) {
+			baseline.value = doc;
+			draft.value = toDraft(doc);
+			fields.value = {};
+		}
+		async function load() {
+			loadError.value = "";
+			try {
+				apply(await props.admin.load());
+			} catch (e) {
+				loadError.value = errorText(e);
+			}
+		}
+		/** the server's field messages of one key, by the key's id in the list */
+		function keyErrors(s) {
+			const keys = draft.value?.services[s].keys ?? [];
+			const out = {};
+			const prefix = `services.${s}.keys.`;
+			for (const [path, text] of Object.entries(fields.value)) {
+				if (!path.startsWith(prefix)) continue;
+				const key = keys[Number(path.slice(prefix.length).split(".")[0])];
+				if (key) out[key.id] = out[key.id] ? `${out[key.id]} ${text}` : text;
+			}
+			return out;
+		}
+		function settingsFieldErrors(s) {
+			const prefix = `services.${s}.settings`;
+			return Object.fromEntries(Object.entries(fields.value).flatMap(([path, text]) => path === prefix || path.startsWith(`${prefix}.`) ? [[path.slice(prefix.length + 1), text]] : []));
+		}
+		const loginError = (id) => fields.value[`logins.${id}`] ?? "";
+		function addKey(s) {
+			return (secret, label) => {
+				const hint = secret.length > 12 ? `${secret.slice(0, 3)}...${secret.slice(-4)}` : "...";
+				draft.value?.services[s].keys.push({
+					id: `new-${++added}`,
+					label,
+					hint,
+					enabled: true,
+					status: { state: "" },
+					source: "admin",
+					pending: true,
+					secret
+				});
+			};
+		}
+		function toggle(s, id, enabled) {
+			const key = draft.value?.services[s].keys.find((k) => k.id === id);
+			if (key) key.enabled = enabled;
+		}
+		function remove(s, id) {
+			const service = draft.value?.services[s];
+			if (service) service.keys = service.keys.filter((k) => k.id !== id);
+		}
+		async function save() {
+			if (!draft.value || saving.value || !dirty.value || blocked.value) return;
+			saving.value = true;
+			saveError.value = "";
+			saved.value = false;
+			try {
+				const doc = await props.admin.save(toInput(draft.value));
+				apply(doc);
+				saved.value = true;
+				emit("saved", doc);
+				await ai?.refreshConnections();
+			} catch (e) {
+				if (e instanceof ServerFieldsError) {
+					fields.value = e.fields;
+					saveError.value = t("site.fixErrors");
+				} else saveError.value = errorText(e);
+			} finally {
+				saving.value = false;
+			}
+		}
+		async function check(s) {
+			if (checking.value || dirty.value) return;
+			checking.value = s;
+			checkError[s] = "";
+			try {
+				apply(await props.admin.check(s));
+			} catch (e) {
+				checkError[s] = errorText(e);
+			} finally {
+				checking.value = null;
+			}
+		}
+		function discard() {
+			if (baseline.value) apply(baseline.value);
+			saveError.value = "";
+		}
+		const links = (s) => {
+			const info = SERVICE_INFO[s];
+			return {
+				keys: safeLink(info.keysUrl),
+				docs: safeLink(info.docsUrl),
+				usage: safeLink(info.usageUrl)
+			};
+		};
+		onMounted(load);
+		return (_ctx, _cache) => {
+			return openBlock(), createElementBlock("div", _hoisted_1, [!draft.value && !loadError.value ? (openBlock(), createElementBlock("div", _hoisted_2, [..._cache[0] || (_cache[0] = [createElementVNode("span", { class: "ai-spinner" }, null, -1)])])) : !draft.value ? (openBlock(), createElementBlock("div", _hoisted_3, [createElementVNode("p", _hoisted_4, toDisplayString(loadError.value), 1), createElementVNode("button", {
+				type: "button",
+				class: "ai-btn ai-sm",
+				onClick: load
+			}, toDisplayString(unref(t)("retry")), 1)])) : (openBlock(), createElementBlock(Fragment, { key: 2 }, [
+				Object.keys(draft.value.logins).length ? (openBlock(), createElementBlock("section", _hoisted_5, [
+					createElementVNode("h3", null, toDisplayString(unref(t)("site.logins")), 1),
+					createElementVNode("p", _hoisted_6, toDisplayString(unref(t)("site.loginsHint")), 1),
+					createElementVNode("div", _hoisted_7, [createElementVNode("div", _hoisted_8, [(openBlock(true), createElementBlock(Fragment, null, renderList(draft.value.logins, (on, id) => {
+						return openBlock(), createElementBlock(Fragment, { key: id }, [createVNode(AiSwitch_default, {
+							"model-value": !!on,
+							label: unref(SERVICE_INFO)[id].name,
+							disabled: saving.value,
+							"onUpdate:modelValue": ($event) => draft.value.logins[id] = $event
+						}, null, 8, [
+							"model-value",
+							"label",
+							"disabled",
+							"onUpdate:modelValue"
+						]), loginError(id) ? (openBlock(), createElementBlock("p", _hoisted_9, toDisplayString(loginError(id)), 1)) : createCommentVNode("", true)], 64);
+					}), 128))])])
+				])) : createCommentVNode("", true),
+				createElementVNode("section", _hoisted_10, [
+					createElementVNode("h3", null, toDisplayString(unref(t)("site.keys")), 1),
+					createElementVNode("p", _hoisted_11, toDisplayString(unref(t)("site.keysHint")), 1),
+					createElementVNode("div", _hoisted_12, [(openBlock(true), createElementBlock(Fragment, null, renderList(unref(KEY_SERVICES), (s) => {
+						return openBlock(), createElementBlock("div", {
+							key: s,
+							class: "ai-card ai-site-service"
+						}, [
+							createElementVNode("div", _hoisted_13, [
+								createElementVNode("div", _hoisted_14, [createElementVNode("span", _hoisted_15, toDisplayString(unref(SERVICE_INFO)[s].name), 1)]),
+								draft.value.services[s].keys.length ? withDirectives((openBlock(), createElementBlock("button", {
+									key: 0,
+									"aria-label": unref(t)("keys.check"),
+									type: "button",
+									class: "ai-icon-btn",
+									disabled: !!checking.value || dirty.value || saving.value,
+									onClick: ($event) => check(s)
+								}, [checking.value === s ? (openBlock(), createElementBlock("span", _hoisted_17)) : (openBlock(), createBlock(unref(RefreshCw), { key: 1 }))], 8, _hoisted_16)), [[unref(vTooltip), dirty.value ? unref(t)("site.saveFirst") : unref(t)("keys.check")]]) : createCommentVNode("", true),
+								links(s).keys ? withDirectives((openBlock(), createElementBlock("a", {
+									key: 1,
+									"aria-label": unref(t)("connections.getKey"),
+									href: links(s).keys,
+									target: "_blank",
+									rel: "noopener noreferrer",
+									class: "ai-icon-btn"
+								}, [createVNode(unref(ExternalLink))], 8, _hoisted_18)), [[unref(vTooltip), unref(t)("connections.getKey")]]) : createCommentVNode("", true),
+								links(s).docs ? withDirectives((openBlock(), createElementBlock("a", {
+									key: 2,
+									"aria-label": unref(t)("connections.docs"),
+									href: links(s).docs,
+									target: "_blank",
+									rel: "noopener noreferrer",
+									class: "ai-icon-btn"
+								}, [createVNode(unref(BookOpen))], 8, _hoisted_19)), [[unref(vTooltip), unref(t)("connections.docs")]]) : createCommentVNode("", true),
+								links(s).usage ? (openBlock(), createElementBlock("a", {
+									key: 3,
+									href: links(s).usage,
+									target: "_blank",
+									rel: "noopener noreferrer",
+									class: "ai-btn ai-ghost ai-sm"
+								}, toDisplayString(unref(t)("connections.usage")), 9, _hoisted_20)) : createCommentVNode("", true)
+							]),
+							s === "google-studio" ? (openBlock(), createElementBlock("p", _hoisted_21, [createTextVNode(toDisplayString(unref(t)("site.noSignIn", { name: unref(SERVICE_INFO)[s].name })) + " ", 1), links(s).keys ? (openBlock(), createElementBlock("a", {
+								key: 0,
+								href: links(s).keys,
+								target: "_blank",
+								rel: "noopener noreferrer"
+							}, toDisplayString(unref(t)("site.openStudio")), 9, _hoisted_22)) : createCommentVNode("", true)])) : createCommentVNode("", true),
+							createVNode(AiKeyList_default, {
+								keys: draft.value.services[s].keys,
+								t: unref(t),
+								locale: locale(),
+								busy: saving.value,
+								errors: keyErrors(s),
+								add: addKey(s),
+								onToggle: (id, enabled) => toggle(s, id, enabled),
+								onRemove: (id) => remove(s, id)
+							}, null, 8, [
+								"keys",
+								"t",
+								"locale",
+								"busy",
+								"errors",
+								"add",
+								"onToggle",
+								"onRemove"
+							]),
+							checkError[s] ? (openBlock(), createElementBlock("p", _hoisted_23, toDisplayString(checkError[s]), 1)) : createCommentVNode("", true),
+							createElementVNode("details", {
+								class: "ai-pool-settings",
+								open: Object.keys(settingsFieldErrors(s)).length > 0 || void 0
+							}, [createElementVNode("summary", null, [createVNode(unref(ChevronRight), {
+								class: "ai-settings-chevron",
+								size: 14,
+								"aria-hidden": "true"
+							}), createTextVNode(" " + toDisplayString(unref(t)("serviceSettings.title")), 1)]), createVNode(AiServiceSettings_default, {
+								modelValue: draft.value.services[s].settings,
+								"onUpdate:modelValue": ($event) => draft.value.services[s].settings = $event,
+								t: unref(t),
+								id: `ai-site-${s}`,
+								uses: s === "anthropic-claude-platform" ? ["chat"] : void 0,
+								allowlist: "",
+								"docs-url": unref(SERVICE_INFO)[s].docsUrl,
+								errors: settingsFieldErrors(s),
+								"load-models": (use) => __props.admin.models(s, use),
+								onValid: ($event) => valid[s] = $event
+							}, null, 8, [
+								"modelValue",
+								"onUpdate:modelValue",
+								"t",
+								"id",
+								"uses",
+								"docs-url",
+								"errors",
+								"load-models",
+								"onValid"
+							])], 8, _hoisted_24)
+						]);
+					}), 128))])
+				]),
+				createElementVNode("div", _hoisted_25, [
+					createElementVNode("span", _hoisted_26, toDisplayString(dirty.value ? unref(t)("site.unsaved") : saved.value ? unref(t)("site.saved") : ""), 1),
+					dirty.value ? (openBlock(), createElementBlock("button", {
+						key: 0,
+						type: "button",
+						class: "ai-btn ai-sm ai-ghost",
+						disabled: saving.value,
+						onClick: discard
+					}, toDisplayString(unref(t)("site.discard")), 9, _hoisted_27)) : createCommentVNode("", true),
+					createElementVNode("button", {
+						type: "button",
+						class: "ai-btn ai-sm ai-primary",
+						disabled: !dirty.value || saving.value || blocked.value,
+						onClick: save
+					}, [saving.value ? (openBlock(), createElementBlock("span", _hoisted_29)) : createCommentVNode("", true), createTextVNode(toDisplayString(saving.value ? unref(t)("site.saving") : unref(t)("site.save")), 1)], 8, _hoisted_28)
+				]),
+				saveError.value ? (openBlock(), createElementBlock("p", _hoisted_30, toDisplayString(saveError.value), 1)) : createCommentVNode("", true)
+			], 64))]);
+		};
+	}
+});
+export { AI_KEY, AiChatLog_default as AiChatLog, AiComposer_default as AiComposer, AiError, AiHistory_default as AiHistory, AiMarkdown_default as AiMarkdown, AiModelSwitch_default as AiModelSwitch, AiResourcePreview_default as AiResourcePreview, AiSettings_default as AiSettings, AiSidebar_default as AiSidebar, AiSiteSettings_default as AiSiteSettings, DEFAULT_PREFERENCES, MCP_PROTOCOL_VERSION, McpError, SERVICES, SKILLS_EXTENSION, ServerFieldsError, createAi, createBrowserKeys, createBrowserToolHost, createLocalConversationStore, createLocalPreferencesStore, createMcpClient, createServerBackend, createSiteAdmin, declaresSkills, en, hasKeyPools, mergeBackends, renderMarkdown, resourceLinks, sanitizeHtml, sk, useAi };

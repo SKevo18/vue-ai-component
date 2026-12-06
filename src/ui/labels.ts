@@ -42,3 +42,19 @@ export function usageText(usage: Usage, t: Translate, locale: string): string {
 export function toolList(names: string[], t: Translate, locale: string, titles: Record<string, string> = {}): string {
   return new Intl.ListFormat(locale, { type: "conjunction" }).format(names.map((n) => toolLabel(n, t, titles[n])));
 }
+
+const UNITS: [Intl.RelativeTimeFormatUnit, number][] = [
+  ["day", 86_400_000],
+  ["hour", 3_600_000],
+  ["minute", 60_000],
+  ["second", 1000],
+];
+
+/** an instant relative to now, for example "5 minutes ago" or "in 2 hours" */
+export function relativeTime(iso: string, locale: string, now = Date.now()): string {
+  const diff = Date.parse(iso) - now;
+  if (Number.isNaN(diff)) return "";
+  const format = new Intl.RelativeTimeFormat(locale, { numeric: "auto" });
+  for (const [unit, ms] of UNITS) if (Math.abs(diff) >= ms || unit === "second") return format.format(Math.round(diff / ms), unit);
+  return "";
+}

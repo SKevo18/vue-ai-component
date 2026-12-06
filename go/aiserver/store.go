@@ -1,16 +1,16 @@
 package aiserver
 
 import (
+	"encoding/json"
 	"errors"
 	"net/http"
 	"strconv"
 	"time"
 )
 
-// Credential is one user's API key or sign-in for one provider, in plain text. A Store seals it at rest.
+// Credential is one user's sign-in to one login service, in plain text. A Store seals it at rest. The handler also
+// passes a site key to the key vendors as a Credential, in fields a Store never sees.
 type Credential struct {
-	// APIKey is the key of a key provider.
-	APIKey string
 	// Access and Refresh are the tokens of a sign-in; IDToken is kept by Sign in with ChatGPT for later sign-ins.
 	Access, Refresh, IDToken string
 	// ExpiresAt is when Access expires.
@@ -21,6 +21,9 @@ type Credential struct {
 	// ClientID and HostID are the Sign in with ChatGPT registration: the client id OpenAI issued and the stable
 	// ext_agent_host_id. They survive a sign-out so that the next sign-in reuses the registration.
 	ClientID, HostID string
+	// key is a site API key, base the service's base_url setting and body the use's body setting of a site attempt.
+	key, base string
+	body      json.RawMessage
 }
 
 // Account is what the status shows of a stored credential, readable without opening its secrets.
@@ -36,25 +39,25 @@ type Account struct {
 	ClientID, HostID string
 }
 
-// Store keeps the credentials of each user and provider, sealed however the host seals secrets. Every method gets
-// the request it serves, so a store may read a key the browser sends. Errors are written as is: a store returns
-// its own API errors, for example when the request's key cannot open the credential.
+// Store keeps the sign-ins of each user and login service, sealed however the host seals secrets. It never holds API
+// keys. Every method gets the request it serves, so a store may read a key the browser sends. Errors are written as
+// is, so a store returns its own API errors, for example when the request's key cannot open the credential.
 type Store interface {
-	// Accounts lists the user's stored credentials by provider.
+	// Accounts lists the user's stored sign-ins by service.
 	Accounts(r *http.Request, user string) (map[string]Account, error)
-	// Load returns the user's credential for the provider, nil without an error when there is none.
-	Load(r *http.Request, user, provider string) (*Credential, error)
-	// Save stores the credential, replacing any earlier one of the user and provider.
-	Save(r *http.Request, user, provider string, c *Credential) error
-	// Delete removes the credential; a Sign in with ChatGPT store may keep ClientID and HostID. Deleting nothing is
-	// not an error.
-	Delete(r *http.Request, user, provider string) error
+	// Load returns the user's sign-in to the service, nil without an error when there is none.
+	Load(r *http.Request, user, service string) (*Credential, error)
+	// Save stores the sign-in, replacing any earlier one of the user and service.
+	Save(r *http.Request, user, service string, c *Credential) error
+	// Delete removes the sign-in. A Sign in with ChatGPT store may keep ClientID and HostID. Deleting nothing is not
+	// an error.
+	Delete(r *http.Request, user, service string) error
 }
 
 // SaveChecker is a Store that can tell before a sign-in completes whether it could save for the request. The
 // handler asks it first, so a request without the store's key fails before it consumes the sign-in attempt.
 type SaveChecker interface {
-	CanSave(r *http.Request, user, provider string) error
+	CanSave(r *http.Request, user, service string) error
 }
 
 // Error is an API error with an HTTP status and a stable code. Fields names the offending request fields.

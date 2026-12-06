@@ -1,4 +1,5 @@
 import type { Dialect, ImageContent } from "../core/types";
+import type { KeyServiceId, KeyStatus, ServiceSettings } from "./services";
 
 export type ConnectionKind = "key" | "subscription" | "site";
 
@@ -13,6 +14,7 @@ export interface AiConnection {
   enabled: boolean;
   login?: "device" | "paste";
   keysUrl?: string;
+  docsUrl?: string;
   usageUrl?: string;
   note?: string;
   description?: string;
@@ -66,13 +68,36 @@ export interface ChatTransportRequest {
 
 export type ChatTransport = (request: ChatTransportRequest, signal?: AbortSignal) => Promise<Response>;
 
+/** one key of a browser pool, the secret masked */
+export interface BrowserKey {
+  id: string;
+  label: string;
+  /** the first 3 and last 4 characters of the secret */
+  hint: string;
+  enabled: boolean;
+  status: KeyStatus;
+}
+
+export interface BrowserPool {
+  keys: BrowserKey[];
+  settings: ServiceSettings;
+}
+
 export interface AiBackend {
   connections(): Promise<AiConnection[]>;
   startLogin?(id: string): Promise<LoginStart>;
   completeLogin?(id: string, pasted?: string): Promise<LoginResult>;
   logout?(id: string): Promise<void>;
-  saveKey?(id: string, key: string | null): Promise<void>;
-  /** removes only browser-stored API keys, never server keys or subscription credentials */
+  /** the user's own key pools by key service */
+  pools?(): Promise<Partial<Record<KeyServiceId, BrowserPool>>>;
+  /** verifies the key by listing models and stores it, also when the vendor answers with a limit */
+  addKey?(service: KeyServiceId, secret: string, label?: string): Promise<BrowserKey>;
+  updateKey?(service: KeyServiceId, id: string, patch: { label?: string; enabled?: boolean }): Promise<void>;
+  removeKey?(service: KeyServiceId, id: string): Promise<void>;
+  saveSettings?(service: KeyServiceId, settings: ServiceSettings): Promise<void>;
+  /** lists models with every enabled key of the service and records their health */
+  checkKeys?(service: KeyServiceId): Promise<BrowserPool>;
+  /** removes only browser-stored API keys, never site keys or subscription credentials */
   clearBrowserKeys?(): Promise<void>;
   models(id: string, signal?: AbortSignal): Promise<AiModel[]>;
   transport(id: string): ChatTransport;
@@ -86,3 +111,10 @@ export interface AiBackend {
 
 /** the media methods of a backend that always has them, such as the server, browser-key and merged backends */
 export type MediaBackend = Required<Pick<AiBackend, "imageModels" | "generateImage" | "speechModels" | "synthesizeSpeech">>;
+
+/** the methods of a backend with the user's own key pools, such as createBrowserKeys or a merge with it */
+export type KeyPools = Required<Pick<AiBackend, "pools" | "addKey" | "updateKey" | "removeKey" | "saveSettings" | "checkKeys">>;
+
+export function hasKeyPools(backend: AiBackend): backend is AiBackend & KeyPools {
+  return !!(backend.pools && backend.addKey && backend.updateKey && backend.removeKey && backend.saveSettings && backend.checkKeys);
+}

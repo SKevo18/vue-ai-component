@@ -53,11 +53,14 @@ type errorRewriter interface {
 	rewriteError(body []byte) []byte
 }
 
-// grantError is an OAuth or API error answered by the vendor.
+// grantError is an OAuth or API error answered by the vendor. header and body are the vendor's answer, kept to judge
+// a site key's health and to pass a chat error on.
 type grantError struct {
 	status  int
 	code    string
 	message string
+	header  http.Header
+	body    []byte
 }
 
 func (e *grantError) Error() string {
@@ -117,11 +120,12 @@ func (h *Handler) vendorBytes(req *http.Request, limit int64) ([]byte, error) {
 		return nil, errUpstream("The AI provider did not respond.")
 	}
 	if resp.StatusCode >= 300 {
-		code, msg := vendorError(body[:min(int64(len(body)), limit)])
+		body = body[:min(int64(len(body)), limit, maxErrorBody)]
+		code, msg := vendorError(body)
 		if code == "" {
 			code = strconv.Itoa(resp.StatusCode)
 		}
-		return nil, &grantError{status: resp.StatusCode, code: code, message: msg}
+		return nil, &grantError{status: resp.StatusCode, code: code, message: msg, header: resp.Header, body: body}
 	}
 	if int64(len(body)) > limit {
 		h.log.Error("ai vendor response too large", "url", req.URL.Redacted(), "limit", limit)

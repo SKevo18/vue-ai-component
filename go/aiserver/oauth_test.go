@@ -23,10 +23,10 @@ type startView struct {
 	ExpiresIn       int    `json:"expires_in"`
 }
 
-func (e *env) begin(user, provider string) startView {
+func (e *env) begin(user, service string) startView {
 	e.t.Helper()
-	rec := e.call(user, http.MethodPost, "/oauth/"+provider+"/start", "")
-	e.expect(rec, http.StatusOK, "login_id", provider+" start")
+	rec := e.call(user, http.MethodPost, "/oauth/"+service+"/start", "")
+	e.expect(rec, http.StatusOK, "login_id", service+" start")
 	var s startView
 	_ = json.Unmarshal(rec.Body.Bytes(), &s)
 	return s
@@ -51,7 +51,7 @@ func authorize(t *testing.T, f *aiservertest.Vendors, s startView) url.Values {
 	return q
 }
 
-var subscriptions = []string{aiserver.Codex, aiserver.Claude, aiserver.Antigravity}
+var subscriptions = []string{aiserver.OpenAICodex, aiserver.ClaudeCode, aiserver.GoogleAntigravity}
 
 func TestSubscriptionSignIns(t *testing.T) {
 	f := aiservertest.NewVendors(t)
@@ -60,21 +60,22 @@ func TestSubscriptionSignIns(t *testing.T) {
 	call := func(method, path, body string) *httptest.ResponseRecorder { return e.call("alice", method, path, body) }
 
 	e.expect(e.call("", http.MethodGet, "/status", ""), http.StatusUnauthorized, "unauthorized", "anonymous")
-	e.expect(call(http.MethodPost, "/oauth/nope/start", ""), http.StatusNotFound, "not_found", "unknown provider")
-	e.expect(call(http.MethodPost, "/oauth/openai/start", ""), http.StatusNotFound, "not_found", "provider not enabled")
+	e.expect(call(http.MethodPost, "/oauth/nope/start", ""), http.StatusNotFound, "not_found", "unknown service")
+	e.expect(call(http.MethodPost, "/oauth/openai-oauth/start", ""), http.StatusNotFound, "not_found", "service not offered")
+	e.expect(call(http.MethodPost, "/oauth/openai-platform/start", ""), http.StatusNotFound, "not_found", "a key service has no sign-in")
 	e.expect(call(http.MethodGet, "/nope", ""), http.StatusNotFound, "not_found", "unknown route")
-	e.expect(call(http.MethodGet, "/status", ""), http.StatusOK, `"codex":{"kind":"oauth","enabled":true,"connected":false}`, "initial status")
-	e.expect(call(http.MethodGet, "/codex/models", ""), http.StatusForbidden, "not_connected", "not connected")
+	e.expect(call(http.MethodGet, "/status", ""), http.StatusOK, `"openai-codex":{"kind":"login","enabled":true,"connected":false}`, "initial status")
+	e.expect(call(http.MethodGet, "/openai-codex/models", ""), http.StatusForbidden, "not_connected", "not connected")
 
-	// codex: early polls are pending, polls faster than the interval do not reach the issuer
-	s := e.begin("alice", aiserver.Codex)
+	// codex polls that come early are pending, and polls faster than the interval do not reach the issuer
+	s := e.begin("alice", aiserver.OpenAICodex)
 	if s.Flow != "device" || s.UserCode != "ABCD-1234" || s.VerificationURL != f.URL+"/codex/device" || s.Interval != 1 || s.ExpiresIn <= 0 {
 		t.Fatalf("codex start: %+v", s)
 	}
-	e.expect(e.call("bob", http.MethodPost, "/oauth/codex/complete", completeBody(s.LoginID, "")), http.StatusBadRequest, "oauth_login", "another user's login")
-	e.expect(call(http.MethodPost, "/oauth/claude/complete", completeBody(s.LoginID, "")), http.StatusBadRequest, "oauth_login", "another provider's login")
-	e.expect(call(http.MethodPost, "/oauth/codex/complete", completeBody(s.LoginID, "")), http.StatusAccepted, `"pending":true`, "pending")
-	e.expect(call(http.MethodPost, "/oauth/codex/complete", completeBody(s.LoginID, "")), http.StatusAccepted, `"pending":true`, "throttled")
+	e.expect(e.call("bob", http.MethodPost, "/oauth/openai-codex/complete", completeBody(s.LoginID, "")), http.StatusBadRequest, "oauth_login", "another user's login")
+	e.expect(call(http.MethodPost, "/oauth/anthropic-claude-code/complete", completeBody(s.LoginID, "")), http.StatusBadRequest, "oauth_login", "another service's login")
+	e.expect(call(http.MethodPost, "/oauth/openai-codex/complete", completeBody(s.LoginID, "")), http.StatusAccepted, `"pending":true`, "pending")
+	e.expect(call(http.MethodPost, "/oauth/openai-codex/complete", completeBody(s.LoginID, "")), http.StatusAccepted, `"pending":true`, "throttled")
 	f.Lock()
 	polls := f.Polls
 	f.Approved = true
@@ -83,11 +84,11 @@ func TestSubscriptionSignIns(t *testing.T) {
 		t.Fatalf("polls within the interval must not reach the issuer: %d", polls)
 	}
 	time.Sleep(1100 * time.Millisecond)
-	e.expect(call(http.MethodPost, "/oauth/codex/complete", completeBody(s.LoginID, "")), http.StatusOK, `"codex":{"kind":"oauth","enabled":true,"connected":true,"email":"al@example.com","account_id":"acct-1","expires_at":`, "codex connected")
-	e.expect(call(http.MethodPost, "/oauth/codex/complete", completeBody(s.LoginID, "")), http.StatusBadRequest, "oauth_login", "login is single use")
-	e.expect(call(http.MethodGet, "/codex/models", ""), http.StatusOK, `{"models":[{"id":"gpt-codex","name":"GPT Codex"}]}`, "codex models")
-	e.expect(e.call("bob", http.MethodGet, "/codex/models", ""), http.StatusForbidden, "not_connected", "bob has no connection")
-	e.expect(call(http.MethodPost, "/codex/chat", `{"model":"gpt-codex","input":[],"temperature":0.3,"max_output_tokens":5}`), http.StatusOK, "response.output_text.delta", "codex chat")
+	e.expect(call(http.MethodPost, "/oauth/openai-codex/complete", completeBody(s.LoginID, "")), http.StatusOK, `"openai-codex":{"kind":"login","enabled":true,"connected":true,"email":"al@example.com","account_id":"acct-1","expires_at":`, "codex connected")
+	e.expect(call(http.MethodPost, "/oauth/openai-codex/complete", completeBody(s.LoginID, "")), http.StatusBadRequest, "oauth_login", "login is single use")
+	e.expect(call(http.MethodGet, "/openai-codex/models", ""), http.StatusOK, `{"models":[{"id":"gpt-codex","name":"GPT Codex"}]}`, "codex models")
+	e.expect(e.call("bob", http.MethodGet, "/openai-codex/models", ""), http.StatusForbidden, "not_connected", "bob has no connection")
+	e.expect(call(http.MethodPost, "/openai-codex/chat", `{"model":"gpt-codex","input":[],"temperature":0.3,"max_output_tokens":5}`), http.StatusOK, "response.output_text.delta", "codex chat")
 	f.Lock()
 	var sent map[string]any
 	_ = json.Unmarshal(f.LastBody, &sent)
@@ -96,41 +97,41 @@ func TestSubscriptionSignIns(t *testing.T) {
 	}
 	f.Unlock()
 
-	// refresh: an expiring token is renewed with the rotating refresh token, a dead one drops the connection
-	e.store.expire("alice", aiserver.Codex)
-	e.expect(call(http.MethodGet, "/codex/models", ""), http.StatusOK, "gpt-codex", "codex after refresh")
+	// an expiring token is renewed with the rotating refresh token, a dead one drops the connection
+	e.store.expire("alice", aiserver.OpenAICodex)
+	e.expect(call(http.MethodGet, "/openai-codex/models", ""), http.StatusOK, "gpt-codex", "codex after refresh")
 	f.Lock()
 	if g := f.Grants[len(f.Grants)-1]; g != "refresh_token" {
 		t.Fatalf("expected a refresh, got %v", f.Grants)
 	}
 	f.Unlock()
 	e.expect(call(http.MethodGet, "/status", ""), http.StatusOK, `"email":"al@example.com"`, "refresh keeps the identity")
-	e.store.expire("alice", aiserver.Codex)
+	e.store.expire("alice", aiserver.OpenAICodex)
 	f.Lock()
 	f.Dead = true
 	f.Unlock()
-	e.expect(call(http.MethodGet, "/codex/models", ""), http.StatusForbidden, "oauth_expired", "dead refresh")
+	e.expect(call(http.MethodGet, "/openai-codex/models", ""), http.StatusForbidden, "oauth_expired", "dead refresh")
 	f.Lock()
 	f.Dead = false
 	f.Unlock()
-	e.expect(call(http.MethodGet, "/status", ""), http.StatusOK, `"codex":{"kind":"oauth","enabled":true,"connected":false}`, "dead refresh disconnects")
+	e.expect(call(http.MethodGet, "/status", ""), http.StatusOK, `"openai-codex":{"kind":"login","enabled":true,"connected":false}`, "dead refresh disconnects")
 
-	s = e.begin("alice", aiserver.Claude)
+	s = e.begin("alice", aiserver.ClaudeCode)
 	q := authorize(t, f, s)
 	u, _ := url.Parse(s.AuthorizeURL)
 	if s.Flow != "code" || u.Path != "/oauth/authorize" || q.Get("client_id") != "9d1c250a-e61b-44d9-88ed-5944d1962f5e" || q.Get("redirect_uri") != "https://platform.claude.com/oauth/code/callback" ||
 		q.Get("code") != "true" || q.Get("code_challenge_method") != "S256" || q.Get("state") == "" || !strings.Contains(q.Get("scope"), "user:inference") {
 		t.Fatalf("claude authorize url: %s", s.AuthorizeURL)
 	}
-	e.expect(call(http.MethodPost, "/oauth/claude/complete", completeBody(s.LoginID, " ")), http.StatusUnprocessableEntity, "validation", "empty code")
-	e.expect(call(http.MethodPost, "/oauth/claude/complete", completeBody(s.LoginID, "wrong#"+q.Get("state"))), http.StatusBadRequest, "oauth_exchange", "rejected code, the empty paste kept the attempt")
-	s = e.begin("alice", aiserver.Claude)
+	e.expect(call(http.MethodPost, "/oauth/anthropic-claude-code/complete", completeBody(s.LoginID, " ")), http.StatusUnprocessableEntity, "validation", "empty code")
+	e.expect(call(http.MethodPost, "/oauth/anthropic-claude-code/complete", completeBody(s.LoginID, "wrong#"+q.Get("state"))), http.StatusBadRequest, "oauth_exchange", "rejected code, the empty paste kept the attempt")
+	s = e.begin("alice", aiserver.ClaudeCode)
 	authorize(t, f, s)
-	e.expect(call(http.MethodPost, "/oauth/claude/complete", completeBody(s.LoginID, "claude-code#other-state")), http.StatusBadRequest, "oauth_login", "foreign state")
-	s = e.begin("alice", aiserver.Claude)
+	e.expect(call(http.MethodPost, "/oauth/anthropic-claude-code/complete", completeBody(s.LoginID, "claude-code#other-state")), http.StatusBadRequest, "oauth_login", "foreign state")
+	s = e.begin("alice", aiserver.ClaudeCode)
 	q = authorize(t, f, s)
-	e.expect(call(http.MethodPost, "/oauth/claude/complete", completeBody(s.LoginID, "claude-code#"+q.Get("state"))), http.StatusOK, `"email":"c@example.com"`, "claude connected")
-	e.expect(call(http.MethodPost, "/claude/chat", `{"model":"claude-x","max_tokens":999999,"system":"Be brief.","messages":[{"role":"user","content":[{"type":"text","text":"Ahoj svet, ako sa mas?"}]}]}`), http.StatusOK, "message_start", "claude chat")
+	e.expect(call(http.MethodPost, "/oauth/anthropic-claude-code/complete", completeBody(s.LoginID, "claude-code#"+q.Get("state"))), http.StatusOK, `"email":"c@example.com"`, "claude connected")
+	e.expect(call(http.MethodPost, "/anthropic-claude-code/chat", `{"model":"claude-x","max_tokens":999999,"system":"Be brief.","messages":[{"role":"user","content":[{"type":"text","text":"Ahoj svet, ako sa mas?"}]}]}`), http.StatusOK, "message_start", "claude chat")
 	var claudeBody struct {
 		MaxTokens int `json:"max_tokens"`
 		System    []struct {
@@ -146,32 +147,32 @@ func TestSubscriptionSignIns(t *testing.T) {
 		t.Fatalf("claude request shape: %s %v", f.LastBody, f.LastReq.Header)
 	}
 	f.Unlock()
-	e.store.expire("alice", aiserver.Claude)
-	e.expect(call(http.MethodGet, "/claude/models", ""), http.StatusOK, `"id":"claude-x"`, "claude refresh and models")
+	e.store.expire("alice", aiserver.ClaudeCode)
+	e.expect(call(http.MethodGet, "/anthropic-claude-code/models", ""), http.StatusOK, `"id":"claude-x"`, "claude refresh and models")
 	f.Lock()
 	f.Access = "revoked"
 	f.Unlock()
-	e.expect(call(http.MethodPost, "/claude/chat", `{"model":"claude-x","messages":[]}`), http.StatusUnauthorized, "authentication_error", "upstream error passes through")
-	// a model gated on a newer Claude Code version: the required version is adopted and the request sent once more,
+	e.expect(call(http.MethodPost, "/anthropic-claude-code/chat", `{"model":"claude-x","messages":[]}`), http.StatusUnauthorized, "authentication_error", "upstream error passes through")
+	// a model gated on a newer Claude Code version makes the handler adopt the required version and send once more,
 	// after a refresh replaced the revoked access token
 	f.Lock()
 	f.ClaudeMin, f.Attempts = "2.9.300", 0
 	f.Unlock()
-	e.store.expire("alice", aiserver.Claude)
-	e.expect(call(http.MethodPost, "/claude/chat", `{"model":"claude-x","messages":[{"role":"user","content":"Zork"}]}`), http.StatusOK, "message_start", "version adopted")
+	e.store.expire("alice", aiserver.ClaudeCode)
+	e.expect(call(http.MethodPost, "/anthropic-claude-code/chat", `{"model":"claude-x","messages":[{"role":"user","content":"Zork"}]}`), http.StatusOK, "message_start", "version adopted")
 	f.Lock()
 	if f.Attempts != 2 || !strings.Contains(string(f.LastBody), "cc_version=2.9.300.") || !strings.Contains(string(f.LastBody), "cc_entrypoint=cli;") {
 		t.Fatalf("version retry: %d attempts, body %s", f.Attempts, f.LastBody)
 	}
 	f.Unlock()
-	e.expect(call(http.MethodPost, "/claude/chat", `{"model":"claude-x","messages":[]}`), http.StatusOK, "message_start", "adopted version kept")
+	e.expect(call(http.MethodPost, "/anthropic-claude-code/chat", `{"model":"claude-x","messages":[]}`), http.StatusOK, "message_start", "adopted version kept")
 	f.Lock()
 	if f.Attempts != 3 {
 		t.Fatalf("adopted version not kept: %d attempts", f.Attempts)
 	}
 	f.ClaudeMin = "2.9.300-other"
 	f.Unlock()
-	e.expect(call(http.MethodPost, "/claude/chat", `{"model":"claude-x","messages":[]}`), http.StatusBadRequest, "claude_code_version_too_old", "unparseable minimum")
+	e.expect(call(http.MethodPost, "/anthropic-claude-code/chat", `{"model":"claude-x","messages":[]}`), http.StatusBadRequest, "claude_code_version_too_old", "unparseable minimum")
 	f.Lock()
 	if f.Attempts != 4 {
 		t.Fatalf("retried without a usable version: %d attempts", f.Attempts)
@@ -179,18 +180,18 @@ func TestSubscriptionSignIns(t *testing.T) {
 	f.ClaudeMin = ""
 	f.Unlock()
 
-	s = e.begin("alice", aiserver.Antigravity)
+	s = e.begin("alice", aiserver.GoogleAntigravity)
 	q = authorize(t, f, s)
 	u, _ = url.Parse(s.AuthorizeURL)
 	if u.Path != "/o/oauth2/v2/auth" || q.Get("redirect_uri") != "https://antigravity.google/oauth-callback" || q.Get("access_type") != "offline" || q.Get("prompt") != "consent" || q.Get("code_challenge") == "" {
 		t.Fatalf("google authorize url: %s", s.AuthorizeURL)
 	}
-	e.expect(call(http.MethodPost, "/oauth/antigravity/complete", completeBody(s.LoginID, "4/google-code")), http.StatusOK, `"email":"g@example.com"`, "antigravity connected")
-	if c, _ := e.store.get("alice", aiserver.Antigravity); c.ProjectID != "proj-1" || c.Refresh != "ya29.g-rt" {
+	e.expect(call(http.MethodPost, "/oauth/google-antigravity/complete", completeBody(s.LoginID, "4/google-code")), http.StatusOK, `"email":"g@example.com"`, "antigravity connected")
+	if c, _ := e.store.get("alice", aiserver.GoogleAntigravity); c.ProjectID != "proj-1" || c.Refresh != "ya29.g-rt" {
 		t.Fatalf("antigravity credential: %+v", c)
 	}
-	e.expect(call(http.MethodGet, "/antigravity/models", ""), http.StatusOK, `{"models":[{"id":"gemini-3-pro","name":"Gemini 3 Pro"}]}`, "antigravity models")
-	rec := call(http.MethodPost, "/antigravity/chat", `{"model":"gemini-3-pro","contents":[],"systemInstruction":{"parts":[{"text":"sys"}]}}`)
+	e.expect(call(http.MethodGet, "/google-antigravity/models", ""), http.StatusOK, `{"models":[{"id":"gemini-3-pro","name":"Gemini 3 Pro"}]}`, "antigravity models")
+	rec := call(http.MethodPost, "/google-antigravity/chat", `{"model":"gemini-3-pro","contents":[],"systemInstruction":{"parts":[{"text":"sys"}]}}`)
 	e.expect(rec, http.StatusOK, "data: {\"candidates\":[{\"content\":{\"parts\":[{\"text\":\"ahoj\"}]}}]}\n", "antigravity stream unwrapped")
 	var envelope struct {
 		Project     string `json:"project"`
@@ -210,24 +211,24 @@ func TestSubscriptionSignIns(t *testing.T) {
 	if envelope.Project != "proj-1" || envelope.Model != "gemini-3-pro" || envelope.RequestType != "agent" || envelope.Request.Model != nil || envelope.Request.SystemInstruction.Role != "user" || envelope.Request.SessionID == "" {
 		t.Fatalf("antigravity envelope: %+v", envelope)
 	}
-	e.expect(call(http.MethodPost, "/antigravity/chat", `{"contents":[]}`), http.StatusUnprocessableEntity, "model", "antigravity without model")
+	e.expect(call(http.MethodPost, "/google-antigravity/chat", `{"contents":[]}`), http.StatusUnprocessableEntity, "model", "antigravity without model")
 	// Google keeps the refresh token on refresh, the stored one stays usable
-	e.store.expire("alice", aiserver.Antigravity)
-	e.expect(call(http.MethodGet, "/antigravity/models", ""), http.StatusOK, "gemini-3-pro", "antigravity refresh")
-	e.store.expire("alice", aiserver.Antigravity)
-	e.expect(call(http.MethodGet, "/antigravity/models", ""), http.StatusOK, "gemini-3-pro", "second antigravity refresh")
+	e.store.expire("alice", aiserver.GoogleAntigravity)
+	e.expect(call(http.MethodGet, "/google-antigravity/models", ""), http.StatusOK, "gemini-3-pro", "antigravity refresh")
+	e.store.expire("alice", aiserver.GoogleAntigravity)
+	e.expect(call(http.MethodGet, "/google-antigravity/models", ""), http.StatusOK, "gemini-3-pro", "second antigravity refresh")
 
-	e.expect(call(http.MethodDelete, "/oauth/antigravity", ""), http.StatusNoContent, "", "disconnect")
+	e.expect(call(http.MethodDelete, "/oauth/google-antigravity", ""), http.StatusNoContent, "", "disconnect")
 	f.Lock()
 	if len(f.Revoked) != 1 || f.Revoked[0] != "ya29.g-rt" {
 		t.Fatalf("revocation: %v", f.Revoked)
 	}
 	f.Unlock()
-	e.expect(call(http.MethodGet, "/status", ""), http.StatusOK, `"antigravity":{"kind":"oauth","enabled":true,"connected":false}`, "after disconnect")
-	e.expect(call(http.MethodDelete, "/oauth/antigravity", ""), http.StatusNoContent, "", "disconnect twice")
+	e.expect(call(http.MethodGet, "/status", ""), http.StatusOK, `"google-antigravity":{"kind":"login","enabled":true,"connected":false}`, "after disconnect")
+	e.expect(call(http.MethodDelete, "/oauth/google-antigravity", ""), http.StatusNoContent, "", "disconnect twice")
 }
 
-// A store that seals with the browser's key: sign-ins work only with the key they were made with, a missing key
+// A store that seals with the browser's key. Sign-ins work only with the key they were made with, a missing key
 // fails before the attempt is used up, and Allowed gates use but never status or sign-out.
 func TestKeyedStoreAndGating(t *testing.T) {
 	f := aiservertest.NewVendors(t)
@@ -235,41 +236,41 @@ func TestKeyedStoreAndGating(t *testing.T) {
 	e.key = "alice-key"
 	e.allow()
 
-	e.expect(e.call("alice", http.MethodPost, "/oauth/codex/start", ""), http.StatusForbidden, "oauth_disabled", "turned off")
-	e.expect(e.call("alice", http.MethodGet, "/status", ""), http.StatusOK, `"codex":{"kind":"oauth","enabled":false,"connected":false}`, "status shows the gate")
-	e.allow(aiserver.Codex, aiserver.Claude, aiserver.Antigravity)
+	e.expect(e.call("alice", http.MethodPost, "/oauth/openai-codex/start", ""), http.StatusForbidden, "oauth_disabled", "turned off")
+	e.expect(e.call("alice", http.MethodGet, "/status", ""), http.StatusOK, `"openai-codex":{"kind":"login","enabled":false,"connected":false}`, "status shows the gate")
+	e.allow(aiserver.OpenAICodex, aiserver.ClaudeCode, aiserver.GoogleAntigravity)
 
-	s := e.begin("alice", aiserver.Codex)
+	s := e.begin("alice", aiserver.OpenAICodex)
 	f.Lock()
 	f.Approved = true
 	f.Unlock()
-	e.expect(e.callKey("alice", "", http.MethodPost, "/oauth/codex/complete", completeBody(s.LoginID, "")), http.StatusUnauthorized, "oauth_key_missing", "complete without key")
-	e.expect(e.call("alice", http.MethodPost, "/oauth/codex/complete", completeBody(s.LoginID, "")), http.StatusOK, `"key_match":true`, "the attempt survived the missing key")
+	e.expect(e.callKey("alice", "", http.MethodPost, "/oauth/openai-codex/complete", completeBody(s.LoginID, "")), http.StatusUnauthorized, "oauth_key_missing", "complete without key")
+	e.expect(e.call("alice", http.MethodPost, "/oauth/openai-codex/complete", completeBody(s.LoginID, "")), http.StatusOK, `"key_match":true`, "the attempt survived the missing key")
 	e.expect(e.callKey("alice", "other-key", http.MethodGet, "/status", ""), http.StatusOK, `"key_match":false`, "another browser's status")
 	if rec := e.callKey("alice", "", http.MethodGet, "/status", ""); strings.Contains(rec.Body.String(), "key_match") {
 		t.Fatalf("status without key: %s", rec.Body.String())
 	}
-	e.expect(e.callKey("alice", "other-key", http.MethodGet, "/codex/models", ""), http.StatusConflict, "oauth_key_mismatch", "another browser's key")
-	e.expect(e.call("alice", http.MethodGet, "/codex/models", ""), http.StatusOK, "gpt-codex", "the browser that signed in")
+	e.expect(e.callKey("alice", "other-key", http.MethodGet, "/openai-codex/models", ""), http.StatusConflict, "oauth_key_mismatch", "another browser's key")
+	e.expect(e.call("alice", http.MethodGet, "/openai-codex/models", ""), http.StatusOK, "gpt-codex", "the browser that signed in")
 
 	e.allow()
-	e.expect(e.call("alice", http.MethodPost, "/codex/chat", `{"model":"gpt-codex","input":[]}`), http.StatusForbidden, "oauth_disabled", "chat turned off")
-	e.expect(e.callKey("alice", "other-key", http.MethodDelete, "/oauth/codex", ""), http.StatusNoContent, "", "sign-out with the toggle off and another key")
-	e.expect(e.call("alice", http.MethodGet, "/status", ""), http.StatusOK, `"codex":{"kind":"oauth","enabled":false,"connected":false}`, "signed out")
+	e.expect(e.call("alice", http.MethodPost, "/openai-codex/chat", `{"model":"gpt-codex","input":[]}`), http.StatusForbidden, "oauth_disabled", "chat turned off")
+	e.expect(e.callKey("alice", "other-key", http.MethodDelete, "/oauth/openai-codex", ""), http.StatusNoContent, "", "sign-out with the toggle off and another key")
+	e.expect(e.call("alice", http.MethodGet, "/status", ""), http.StatusOK, `"openai-codex":{"kind":"login","enabled":false,"connected":false}`, "signed out")
 }
 
-// Concurrent requests with an expiring token refresh it once: refresh tokens rotate, so a second refresh with the
+// Concurrent requests with an expiring token refresh it once. Refresh tokens rotate, so a second refresh with the
 // old one would kill the sign-in.
 func TestConcurrentRefresh(t *testing.T) {
 	f := aiservertest.NewVendors(t)
 	e := newEnv(t, false, subscriptions, f.BaseURLs())
-	s := e.begin("alice", aiserver.Claude)
+	s := e.begin("alice", aiserver.ClaudeCode)
 	q := authorize(t, f, s)
-	e.expect(e.call("alice", http.MethodPost, "/oauth/claude/complete", completeBody(s.LoginID, "claude-code#"+q.Get("state"))), http.StatusOK, "c@example.com", "claude connected")
-	e.store.expire("alice", aiserver.Claude)
+	e.expect(e.call("alice", http.MethodPost, "/oauth/anthropic-claude-code/complete", completeBody(s.LoginID, "claude-code#"+q.Get("state"))), http.StatusOK, "c@example.com", "claude connected")
+	e.store.expire("alice", aiserver.ClaudeCode)
 	done := make(chan int, 8)
 	for range 8 {
-		go func() { done <- e.call("alice", http.MethodGet, "/claude/models", "").Code }()
+		go func() { done <- e.call("alice", http.MethodGet, "/anthropic-claude-code/models", "").Code }()
 	}
 	for range 8 {
 		if code := <-done; code != http.StatusOK {
@@ -289,7 +290,7 @@ func TestConcurrentRefresh(t *testing.T) {
 	}
 }
 
-// The package ships no Antigravity client: without one from the host the provider is not offered.
+// The package ships no Antigravity client. Without one from the host the service is not offered.
 func TestAntigravityNeedsHostClient(t *testing.T) {
 	h := aiserver.New(aiserver.Config{
 		Prefix:    "/api/ai/",

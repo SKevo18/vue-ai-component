@@ -3,6 +3,8 @@ import type { AiBackend, AiConnection } from "../backend/types";
 import type { Translate } from "../i18n";
 import type { AiPreferences } from "../stores/preferences";
 import type { AiState } from "./types";
+/** the usable connections, sign-ins first, then own keys, then the site's. The order within a kind stays. */
+export declare function usableConnections(connections: AiConnection[]): AiConnection[];
 export interface Target {
     connection: AiConnection;
     model: string;

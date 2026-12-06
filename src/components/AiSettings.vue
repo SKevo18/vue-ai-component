@@ -2,9 +2,12 @@
 import { ChevronRight } from "@lucide/vue";
 import { computed, onMounted, ref, watch } from "vue";
 import type { Ai, MediaChoice, ModelList } from "../ai";
+import type { KeyServiceId } from "../backend/services";
+import { hasKeyPools, type BrowserPool } from "../backend/types";
 import { errorText } from "../core/types";
+import { usableConnections } from "../harness/connections";
 import { useAiInstance } from "../ui/composables";
-import AiKeyCard from "./AiKeyCard.vue";
+import AiKeyPoolCard from "./AiKeyPoolCard.vue";
 import AiLoginCard from "./AiLoginCard.vue";
 import AiSwitch from "./AiSwitch.vue";
 
@@ -12,18 +15,24 @@ const props = defineProps<{ ai?: Ai }>();
 const ai = useAiInstance(props);
 const t = ai.t;
 const state = ai.state;
+const backend = ai.options.backend;
+const keyPools = hasKeyPools(backend) ? backend : null;
 
 const visible = computed(() => state.connections.filter((c) => c.enabled || c.connected));
 const subscriptions = computed(() => visible.value.filter((c) => c.kind === "subscription"));
 const keys = computed(() => visible.value.filter((c) => c.kind === "key"));
-const sites = computed(() => visible.value.filter((c) => c.kind === "site"));
-const usable = computed(() => state.connections.filter((c) => c.enabled && c.connected));
+const keyCards = computed(() => keys.value.map((c) => ({ c, pool: keyPools ? pools.value[c.id as KeyServiceId] : undefined })));
+// site services show whether the user may use them, allowed or not
+const sites = computed(() => state.connections.filter((c) => c.kind === "site"));
+const usable = computed(() => usableConnections(state.connections));
 const models = computed(() => (ai.connection ? state.models[ai.connection.id] : undefined));
+const pools = ref<Partial<Record<KeyServiceId, BrowserPool>>>({});
+const poolsError = ref("");
 const customModel = ref("");
 const confirmingClear = ref(false);
 const clearing = ref(false);
 const clearError = ref("");
-// API keys are the secondary option: collapsed unless there is no sign-in to offer
+// API keys are the secondary option, collapsed unless there is no sign-in to offer
 const keysOpen = ref(false);
 watch(
   () => state.connectionsLoaded && !subscriptions.value.length,
@@ -33,13 +42,31 @@ watch(
   { immediate: true },
 );
 
+async function loadPools() {
+  if (!keyPools) return;
+  try {
+    pools.value = await keyPools.pools();
+    poolsError.value = "";
+  } catch (e) {
+    poolsError.value = errorText(e);
+  }
+}
+
+async function poolChanged() {
+  await ai.refreshConnections();
+  await loadPools();
+}
+
+// requests record key health, so the pools reload with the connections
+watch(() => state.connections, loadPools);
+
 async function clearBrowserKeys() {
-  if (!ai.options.backend.clearBrowserKeys || clearing.value) return;
+  if (!backend.clearBrowserKeys || clearing.value) return;
   clearing.value = true;
   clearError.value = "";
   try {
-    await ai.options.backend.clearBrowserKeys();
-    await ai.refreshConnections();
+    await backend.clearBrowserKeys();
+    await poolChanged();
     confirmingClear.value = false;
   } catch (e) {
     clearError.value = errorText(e);
@@ -96,23 +123,7 @@ onMounted(() => void ai.init().then(() => ai.refreshConnections()));
     <div v-if="!state.connectionsLoaded" class="ai-settings-loading"><span class="ai-spinner" /></div>
     <template v-else>
       <p v-if="state.connectionsError" class="ai-card-error">{{ state.connectionsError }}</p>
-      <p v-else-if="!visible.length" class="ai-settings-hint">{{ t("connections.noConnections") }}</p>
-
-      <section v-if="sites.length" class="ai-settings-section">
-        <h3>{{ t("connections.site") }}</h3>
-        <div class="ai-cards">
-          <div v-for="c in sites" :key="c.id" class="ai-card">
-            <div class="ai-card-row">
-              <div class="ai-card-name">
-                <span class="ai-card-title">{{ c.name }}</span>
-                <span class="ai-card-status ai-truncate" :class="{ 'ai-on': c.connected }">{{ c.note || (c.connected ? t("connections.connected") : t("connections.notConnected")) }}</span>
-              </div>
-            </div>
-            <p v-if="c.description" class="ai-card-desc">{{ c.description }}</p>
-            <p v-if="c.warning" class="ai-card-warning" role="note">{{ c.warning }}</p>
-          </div>
-        </div>
-      </section>
+      <p v-else-if="!visible.length && !sites.length" class="ai-settings-hint">{{ t("connections.noConnections") }}</p>
 
       <section v-if="subscriptions.length" class="ai-settings-section">
         <h3>{{ t("connections.subscriptions") }}</h3>
@@ -122,15 +133,28 @@ onMounted(() => void ai.init().then(() => ai.refreshConnections()));
         </div>
       </section>
 
-      <details v-if="keys.length || ai.options.backend.clearBrowserKeys" class="ai-settings-section ai-settings-keys" :open="keysOpen" @toggle="keysOpen = ($event.target as HTMLDetailsElement).open">
+      <details v-if="keys.length || backend.clearBrowserKeys" class="ai-settings-section ai-settings-keys" :open="keysOpen" @toggle="keysOpen = ($event.target as HTMLDetailsElement).open">
         <summary :title="t('connections.keysHint')">
           <ChevronRight class="ai-settings-chevron" :size="14" aria-hidden="true" />
           <h3>{{ t("connections.keys") }}</h3>
         </summary>
+        <p v-if="poolsError" class="ai-card-error" role="alert">{{ poolsError }}</p>
         <div v-if="keys.length" class="ai-cards">
-          <AiKeyCard v-for="c in keys" :key="c.id" :connection="c" :ai="ai" />
+          <template v-for="{ c, pool } in keyCards" :key="c.id">
+            <AiKeyPoolCard v-if="keyPools && pool" :connection="c" :pool="pool" :keys="keyPools" :ai="ai" @changed="poolChanged" />
+            <div v-else class="ai-card">
+              <div class="ai-card-row">
+                <div class="ai-card-name">
+                  <span class="ai-card-title">{{ c.name }}</span>
+                  <span class="ai-card-status ai-truncate" :class="{ 'ai-on': c.connected }">{{ c.connected ? c.account || t("connections.connected") : c.note || t("connections.notConnected") }}</span>
+                </div>
+              </div>
+              <p v-if="c.description" class="ai-card-desc">{{ c.description }}</p>
+              <p v-if="c.warning" class="ai-card-warning" role="note">{{ c.warning }}</p>
+            </div>
+          </template>
         </div>
-        <div v-if="ai.options.backend.clearBrowserKeys" class="ai-browser-keys-clear">
+        <div v-if="backend.clearBrowserKeys" class="ai-browser-keys-clear">
           <template v-if="confirmingClear">
             <p class="ai-settings-hint">{{ t("connections.clearBrowserKeysConfirm") }}</p>
             <div class="ai-model-row">
@@ -144,6 +168,22 @@ onMounted(() => void ai.init().then(() => ai.refreshConnections()));
           <p v-if="clearError" class="ai-card-error" role="alert">{{ clearError }}</p>
         </div>
       </details>
+
+      <section v-if="sites.length" class="ai-settings-section">
+        <h3>{{ t("connections.site") }}</h3>
+        <div class="ai-cards">
+          <div v-for="c in sites" :key="c.id" class="ai-card">
+            <div class="ai-card-row">
+              <div class="ai-card-name">
+                <span class="ai-card-title">{{ c.name }}</span>
+                <span class="ai-card-status ai-truncate" :class="{ 'ai-on': c.enabled && c.connected }">{{ c.note || (!c.enabled ? t("connections.siteDenied") : c.connected ? t("connections.siteAllowed") : t("connections.notConnected")) }}</span>
+              </div>
+            </div>
+            <p v-if="c.description" class="ai-card-desc">{{ c.description }}</p>
+            <p v-if="c.warning" class="ai-card-warning" role="note">{{ c.warning }}</p>
+          </div>
+        </div>
+      </section>
 
       <section v-if="usable.length" class="ai-settings-section">
         <h3>{{ t("connections.assistant") }}</h3>
@@ -213,12 +253,6 @@ onMounted(() => void ai.init().then(() => ai.refreshConnections()));
   justify-content: center;
   padding: 32px;
 }
-.ai-settings-section h3 {
-  margin: 0 0 2px;
-  color: var(--vc-fg-strong);
-  font-size: 14px;
-  font-weight: 650;
-}
 .ai-settings-keys > summary {
   display: flex;
   align-items: center;
@@ -236,142 +270,14 @@ onMounted(() => void ai.init().then(() => ai.refreshConnections()));
 .ai-settings-keys:not([open]) > summary {
   margin-bottom: 0;
 }
-.ai-settings-chevron {
-  color: var(--vc-fg-muted);
-  transition: transform 0.15s;
-}
-.ai-settings-keys[open] .ai-settings-chevron {
+.ai-settings-keys[open] > summary .ai-settings-chevron {
   transform: rotate(90deg);
 }
-.ai-settings-hint {
+.ai-settings-keys > .ai-card-error {
   margin: 0 0 8px;
-  color: var(--vc-fg-muted);
-  font-size: 12.5px;
-}
-.ai-cards {
-  overflow: hidden;
-  border: 1px solid var(--vc-border);
-  border-radius: var(--vc-radius);
-  background: var(--vc-bg);
 }
 .ai-browser-keys-clear {
   margin-top: 8px;
-}
-.ai-card {
-  padding: 10px 12px;
-}
-.ai-card + .ai-card {
-  border-top: 1px solid var(--vc-border);
-}
-.ai-card-row {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  min-height: 32px;
-}
-.ai-card-name {
-  display: flex;
-  flex: 1;
-  flex-direction: column;
-  min-width: 0;
-  line-height: 1.3;
-}
-.ai-card-title {
-  color: var(--vc-fg-strong);
-  font-weight: 550;
-}
-.ai-card-status {
-  color: var(--vc-fg-muted);
-  font-size: 12px;
-}
-.ai-card-status.ai-on::before {
-  content: "";
-  display: inline-block;
-  width: 6px;
-  height: 6px;
-  margin-right: 6px;
-  border-radius: 50%;
-  background: var(--vc-success);
-  vertical-align: 1px;
-}
-.ai-card-flow {
-  margin-top: 8px;
-  padding: 10px;
-  border-radius: var(--vc-radius-sm);
-  background: var(--vc-bg-subtle);
-}
-.ai-card-hint {
-  margin: 0 0 8px;
-  color: var(--vc-fg-muted);
-  font-size: 12.5px;
-}
-.ai-device {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 6px;
-}
-.ai-device-code {
-  margin-right: 4px;
-  color: var(--vc-fg-strong);
-  font-family: var(--vc-font-mono);
-  font-size: 20px;
-  font-weight: 600;
-  letter-spacing: 0.15em;
-  user-select: all;
-}
-.ai-card-wait {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  margin: 8px 0 0;
-  color: var(--vc-fg-muted);
-  font-size: 12px;
-}
-.ai-paste {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  margin-top: 8px;
-}
-.ai-card-flow .ai-paste {
-  margin-top: 0;
-}
-.ai-mono {
-  font-family: var(--vc-font-mono);
-  font-size: 12.5px;
-}
-.ai-card-desc {
-  margin: 6px 0 0;
-  color: var(--vc-fg-muted);
-  font-size: 12.5px;
-  overflow-wrap: anywhere;
-}
-.ai-card-warning {
-  margin: 8px 0 0;
-  padding: 6px 10px;
-  border-left: 3px solid var(--vc-warning);
-  border-radius: var(--vc-radius-sm);
-  background: var(--vc-warning-soft);
-  color: var(--vc-fg-strong);
-  font-size: 12.5px;
-  overflow-wrap: anywhere;
-}
-.ai-card-error {
-  margin: 6px 0 0;
-  color: var(--vc-danger);
-  font-size: 12.5px;
-}
-.ai-field {
-  display: flex;
-  flex-direction: column;
-  gap: 6px;
-  margin-top: 10px;
-}
-.ai-field-label {
-  color: var(--vc-fg-strong);
-  font-size: 12.5px;
-  font-weight: 550;
 }
 .ai-segments {
   display: flex;
@@ -393,12 +299,6 @@ onMounted(() => void ai.init().then(() => ai.refreshConnections()));
   background: var(--vc-accent-soft);
   color: var(--vc-fg-strong);
   font-weight: 550;
-}
-.ai-model-row {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  max-width: 420px;
 }
 .ai-switches {
   gap: 10px;

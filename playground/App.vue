@@ -1,8 +1,11 @@
 <script setup lang="ts">
 import { Moon, Sparkles, Sun, X } from "@lucide/vue";
 import { ref, watch } from "vue";
-import { AiSettings, AiSidebar, useAi } from "../src";
-import { context, locale, opened, settingsOpen, toolHost } from "./state";
+import { AiSettings, AiSidebar, AiSiteSettings, useAi } from "../src";
+import { playgroundSiteAdmin } from "./backend";
+import { context, locale, opened, settingsOpen, siteSettingsOpen, toolHost } from "./state";
+
+const siteAdmin = playgroundSiteAdmin();
 
 const ai = useAi();
 const open = ref(true);
@@ -42,7 +45,7 @@ async function simulateRelay() {
           <button type="button" :class="{ active: context[0]?.uri === b.uri }" @click="openBurrow(b)">{{ b.label }} <code>{{ b.uri }}</code></button>
         </li>
       </ul>
-      <p class="pg-row"><button type="button" class="pg-text-btn" @click="settingsOpen = true">AI settings</button><button type="button" class="pg-text-btn" @click="simulateRelay">Simulate a browser call</button></p>
+      <p class="pg-row"><button type="button" class="pg-text-btn" @click="settingsOpen = true">AI settings</button><button type="button" class="pg-text-btn" @click="siteSettingsOpen = true">Site AI settings</button><button type="button" class="pg-text-btn" @click="simulateRelay">Simulate a browser call</button></p>
       <section v-if="opened.length" class="pg-opened">
         <h2>Opened resources</h2>
         <ul>
@@ -62,6 +65,12 @@ async function simulateRelay() {
         <AiSettings>
           <template #after><p class="pg-muted">App-only settings can go here.</p></template>
         </AiSettings>
+      </div>
+    </div>
+    <div v-if="siteSettingsOpen" class="pg-modal" @click.self="siteSettingsOpen = false">
+      <div class="pg-dialog" role="dialog" aria-label="Site AI settings">
+        <header><strong>Site AI settings</strong><button type="button" class="pg-btn" aria-label="Close" @click="siteSettingsOpen = false"><X /></button></header>
+        <AiSiteSettings :admin="siteAdmin" />
       </div>
     </div>
   </div>

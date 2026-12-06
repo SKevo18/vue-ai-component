@@ -1,10 +1,12 @@
 <script setup lang="ts">
-import { AlertCircle, RotateCcw, Settings, Sparkles, X } from "@lucide/vue";
-import { computed, nextTick, onMounted, ref, watch } from "vue";
+import { AlertCircle, RotateCcw, Settings, Sparkles, Square, Volume2, X } from "@lucide/vue";
+import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from "vue";
 import type { Ai, Suggestion } from "../ai";
 import type { Entry, UserEntry } from "../core/entries";
 import { useAiInstance, useElapsed } from "../ui/composables";
 import { toolLabel, usageParts } from "../ui/labels";
+import { markdownText } from "../ui/markdown";
+import { createNarrator } from "../ui/narrate";
 import { splitRefs, type RefPart } from "../ui/refs";
 import { vTooltip } from "../ui/tooltip";
 import AiApproval from "./AiApproval.vue";
@@ -92,6 +94,9 @@ watch(
 );
 onMounted(() => scrollToEnd(true));
 
+const narration = createNarrator(async (text, signal) => (await ai.synthesizeSpeech(text, { signal })).blob);
+onBeforeUnmount(() => narration.stop());
+
 defineExpose({ scrollToEnd: () => scrollToEnd(true) });
 </script>
 
@@ -120,9 +125,25 @@ defineExpose({ scrollToEnd: () => scrollToEnd(true) });
         <li v-else-if="e.role === 'assistant' && visible(e)" class="ai-assistant">
           <AiReasoning v-if="e.reasoning" :text="e.reasoning" :streaming="e.streaming && !e.content" :t="t" :ai="ai" />
           <AiMarkdown v-if="e.content" :source="e.content" :streaming="e.streaming" :ai="ai" />
-          <div v-if="e.usage && !e.streaming && e.content" class="ai-usage" :title="t('usageHint')">
-            <span v-for="(part, i) in usageParts(e.usage, t, ai.locale())" :key="i">{{ part }}</span>
+          <div v-if="!e.streaming && e.content && (e.usage || ai.speechReady)" class="ai-assistant-foot">
+            <div v-if="e.usage" class="ai-usage" :title="t('usageHint')">
+              <span v-for="(part, i) in usageParts(e.usage, t, ai.locale())" :key="i">{{ part }}</span>
+            </div>
+            <button
+              v-if="ai.speechReady"
+              v-tooltip="narration.playing === e.id ? t('stopNarration') : t('narrate')"
+              :aria-label="narration.playing === e.id ? t('stopNarration') : t('narrate')"
+              :aria-pressed="narration.playing === e.id"
+              type="button"
+              class="ai-icon-btn ai-sm ai-narrate"
+              @click="narration.toggle(e.id, markdownText(e.content))"
+            >
+              <span v-if="narration.playing === e.id && narration.loading" class="ai-spinner" />
+              <Square v-else-if="narration.playing === e.id" />
+              <Volume2 v-else />
+            </button>
           </div>
+          <p v-if="narration.error?.id === e.id" class="ai-narrate-error" role="alert">{{ t("errors.playback", { message: narration.error.message }) }}</p>
         </li>
         <li v-else-if="e.role === 'reminder'" class="ai-reminder">{{ t("reminder") }}</li>
         <li v-else-if="e.role === 'tool' && state.approval && e.status === 'awaiting' && state.approval.toolCallId === e.toolCallId">
@@ -237,14 +258,32 @@ defineExpose({ scrollToEnd: () => scrollToEnd(true) });
 .ai-assistant {
   padding-right: 8px;
 }
+.ai-assistant-foot {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 26px;
+  margin-top: 4px;
+}
 .ai-usage {
   display: flex;
   flex-wrap: wrap;
   gap: 0 10px;
-  margin-top: 4px;
   color: var(--vc-fg-faint);
   font-size: 11px;
   font-variant-numeric: tabular-nums;
+}
+.ai-narrate {
+  margin-left: -4px;
+  color: var(--vc-fg-faint);
+}
+.ai-usage + .ai-narrate {
+  margin-left: 0;
+}
+.ai-narrate-error {
+  margin: 4px 0 0;
+  color: var(--vc-danger);
+  font-size: 12px;
 }
 .ai-reminder {
   color: var(--vc-fg-faint);

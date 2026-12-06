@@ -11,21 +11,88 @@ import (
 	"net/http"
 )
 
-func (h *Handler) models(w http.ResponseWriter, r *http.Request) error {
+// target is the service a model, chat or media request goes to.
+type target struct {
+	user    string
+	service string
+	vendor  vendor
+	// site is the site document when the service is a key service, served from the site pool.
+	site *siteDoc
+}
+
+var errServiceForbidden = &Error{Status: http.StatusForbidden, Code: "service_forbidden", Message: "The site keys of this service are not available to you."}
+
+// target resolves the path's service. A key service needs a SiteStore and Config.SiteAllowed, a login service the
+// toggle and Config.Allowed.
+func (h *Handler) target(r *http.Request) (*target, error) {
 	user, err := h.cfg.User(r)
 	if err != nil {
-		return err
+		return nil, err
 	}
-	p, err := h.provider(r, user, true)
+	s := r.PathValue("service")
+	if v, ok := keyVendors[s]; ok && h.cfg.SiteStore != nil {
+		if h.cfg.SiteAllowed != nil {
+			ok, err := h.cfg.SiteAllowed(r, user, s)
+			if err != nil {
+				return nil, err
+			}
+			if !ok {
+				return nil, errServiceForbidden
+			}
+		}
+		d, err := h.siteDoc(r.Context())
+		if err != nil {
+			return nil, err
+		}
+		return &target{user: user, service: s, vendor: v, site: d}, nil
+	}
+	_, v, err := h.login(r, user, true)
+	if err != nil {
+		return nil, err
+	}
+	return &target{user: user, service: s, vendor: v}, nil
+}
+
+func (h *Handler) models(w http.ResponseWriter, r *http.Request) error {
+	return h.listModels(w, r, useChat)
+}
+
+// listModels answers the models of a use, the account's for a login service and the site's for a key service.
+func (h *Handler) listModels(w http.ResponseWriter, r *http.Request, use string) error {
+	t, err := h.target(r)
 	if err != nil {
 		return err
 	}
-	c, err := h.credential(r, user, p)
+	if lister(t.vendor, use) == nil {
+		return errNotSupported
+	}
+	if t.site != nil {
+		list, err := h.siteModels(r.Context(), t, use, false)
+		return writeModels(w, list, err)
+	}
+	c, err := h.credential(r, t.user, t.service)
 	if err != nil {
 		return err
 	}
-	list, err := vendorOf(p).models(r.Context(), h, c)
+	list, err := lister(t.vendor, use)(r.Context(), h, c)
 	return writeModels(w, list, err)
+}
+
+// lister is the vendor's model list of a use, nil when the vendor does not offer the use.
+func lister(v vendor, use string) func(context.Context, *Handler, *Credential) ([]modelInfo, error) {
+	switch use {
+	case useChat:
+		return v.models
+	case useImage:
+		if im, ok := v.(imager); ok {
+			return im.imageModels
+		}
+	case useSpeech:
+		if sp, ok := v.(speaker); ok {
+			return sp.speechModels
+		}
+	}
+	return nil
 }
 
 // writeModels answers {"models": list}. A vendor's refusal becomes a 502 naming its code.
@@ -39,14 +106,10 @@ func writeModels(w http.ResponseWriter, list []modelInfo, err error) error {
 	return writeJSON(w, http.StatusOK, map[string]any{"models": list})
 }
 
-// chat proxies one chat request with the user's credential and streams the answer back. Upstream errors reach the
-// browser with the vendor's status and body.
+// chat proxies one chat request with the user's sign-in or the site pool and streams the answer back. Upstream
+// errors reach the browser with the vendor's status and body.
 func (h *Handler) chat(w http.ResponseWriter, r *http.Request) error {
-	user, err := h.cfg.User(r)
-	if err != nil {
-		return err
-	}
-	p, err := h.provider(r, user, true)
+	t, err := h.target(r)
 	if err != nil {
 		return err
 	}
@@ -54,37 +117,106 @@ func (h *Handler) chat(w http.ResponseWriter, r *http.Request) error {
 	if err != nil {
 		return err
 	}
-	c, err := h.credential(r, user, p)
+	if t.site != nil {
+		return h.siteChat(w, r, t, payload)
+	}
+	c, err := h.credential(r, t.user, t.service)
 	if err != nil {
 		return err
 	}
-	v := vendorOf(p)
-	resp, err := h.sendChat(r.Context(), v, c, payload)
+	resp, err := h.sendChat(r.Context(), t.vendor, c, payload)
 	if err != nil {
 		return err
 	}
 	defer func() { _ = resp.Body.Close() }()
 	if resp.StatusCode >= 400 {
 		body, _ := io.ReadAll(io.LimitReader(resp.Body, maxErrorBody))
-		if er, ok := v.(errorRewriter); ok {
+		if er, ok := t.vendor.(errorRewriter); ok {
 			body = er.rewriteError(body)
 		}
-		ct := resp.Header.Get("Content-Type")
-		if ct == "" {
-			ct = "application/json"
-		}
-		w.Header().Set("Content-Type", ct)
-		w.Header().Set("Cache-Control", "no-store")
-		w.WriteHeader(resp.StatusCode)
-		_, _ = w.Write(body)
+		writeVendorError(w, resp.StatusCode, resp.Header, body)
 		return nil
 	}
+	h.stream(w, r, t.vendor, resp)
+	return nil
+}
+
+// siteChat sends the chat request with the site pool. The request's model must be allowed, a missing one becomes
+// the settings' model, and the settings' body is merged in.
+func (h *Handler) siteChat(w http.ResponseWriter, r *http.Request, t *target, payload map[string]json.RawMessage) error {
+	us := t.site.settings(t.service).Chat
+	var model string
+	if raw, ok := payload["model"]; ok && json.Unmarshal(raw, &model) != nil {
+		return errInvalid("model", "Choose a model.")
+	}
+	if model == "" && us.Model != "" {
+		model = us.Model
+		payload["model"], _ = json.Marshal(model)
+	}
+	if !us.allows(model) {
+		return errModelNotAllowed
+	}
+	if err := mergePayload(payload, us.Body); err != nil {
+		return err
+	}
+	if err := h.siteUse(r, t, useChat); err != nil {
+		return err
+	}
+	ctx := r.Context()
+	var resp *http.Response
+	err := h.siteRun(ctx, t, useChat, func(c *Credential) error {
+		req, err := t.vendor.chat(ctx, h, c, maps.Clone(payload))
+		if err != nil {
+			return err
+		}
+		res, err := h.client.Do(req)
+		if err != nil {
+			if ctx.Err() != nil {
+				return ctx.Err()
+			}
+			h.log.Error("ai upstream failed", "host", req.URL.Host, "err", err)
+			return errUpstream("The AI provider did not respond.")
+		}
+		if res.StatusCode >= 400 {
+			body, _ := io.ReadAll(io.LimitReader(res.Body, maxErrorBody))
+			_ = res.Body.Close()
+			code, msg := vendorError(body)
+			return &grantError{status: res.StatusCode, code: code, message: msg, header: res.Header, body: body}
+		}
+		resp = res
+		return nil
+	})
+	if ge, ok := errors.AsType[*grantError](err); ok {
+		writeVendorError(w, ge.status, ge.header, ge.body)
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	defer func() { _ = resp.Body.Close() }()
+	h.stream(w, r, t.vendor, resp)
+	return nil
+}
+
+// writeVendorError passes a vendor's error answer on with its status and content type.
+func writeVendorError(w http.ResponseWriter, status int, header http.Header, body []byte) {
+	ct := header.Get("Content-Type")
+	if ct == "" {
+		ct = "application/json"
+	}
+	w.Header().Set("Content-Type", ct)
+	w.Header().Set("Cache-Control", "no-store")
+	w.WriteHeader(status)
+	_, _ = w.Write(body)
+}
+
+// stream passes a 2xx chat answer on, unwrapping the SSE payloads of a vendor that wraps them.
+func (h *Handler) stream(w http.ResponseWriter, r *http.Request, v vendor, resp *http.Response) {
 	if un, ok := v.(sseUnwrapper); ok {
 		h.pipeLines(w, r, resp, un.unwrap)
-		return nil
+		return
 	}
 	h.pipe(w, r, resp)
-	return nil
 }
 
 // sendChat sends the vendor's chat request built from a copy of payload. A rejection the vendor can fix

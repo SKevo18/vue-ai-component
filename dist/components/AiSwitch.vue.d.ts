@@ -1,6 +1,7 @@
 type __VLS_Props = {
     label?: string;
     disabled?: boolean;
+    ariaLabel?: string;
 };
 type __VLS_ModelProps = {
     modelValue: boolean;

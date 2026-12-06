@@ -113,6 +113,9 @@
   cursor: pointer;
   transition: background-color 0.12s, border-color 0.12s;
 }
+a.ai-btn {
+  text-decoration: none;
+}
 .ai-btn:hover:not(:disabled) {
   background: var(--vc-bg-muted);
 }
@@ -366,6 +369,172 @@ button.ai-chip {
   border: 0;
   text-decoration: none;
   cursor: pointer;
+}
+
+/* settings cards and fields, shared by AiSettings and AiSiteSettings */
+.ai-settings-section h3 {
+  margin: 0 0 2px;
+  color: var(--vc-fg-strong);
+  font-size: 14px;
+  font-weight: 650;
+}
+.ai-settings-chevron {
+  color: var(--vc-fg-muted);
+  transition: transform 0.15s;
+}
+.ai-settings-hint {
+  margin: 0 0 8px;
+  color: var(--vc-fg-muted);
+  font-size: 12.5px;
+}
+.ai-cards {
+  overflow: hidden;
+  border: 1px solid var(--vc-border);
+  border-radius: var(--vc-radius);
+  background: var(--vc-bg);
+}
+.ai-card {
+  padding: 10px 12px;
+}
+.ai-card + .ai-card {
+  border-top: 1px solid var(--vc-border);
+}
+.ai-card-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 32px;
+}
+.ai-card-name {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-width: 0;
+  line-height: 1.3;
+}
+.ai-card-title {
+  color: var(--vc-fg-strong);
+  font-weight: 550;
+}
+.ai-card-status {
+  color: var(--vc-fg-muted);
+  font-size: 12px;
+}
+.ai-card-status.ai-on::before {
+  content: "";
+  display: inline-block;
+  width: 6px;
+  height: 6px;
+  margin-right: 6px;
+  border-radius: 50%;
+  background: var(--vc-success);
+  vertical-align: 1px;
+}
+.ai-card-flow {
+  margin-top: 8px;
+  padding: 10px;
+  border-radius: var(--vc-radius-sm);
+  background: var(--vc-bg-subtle);
+}
+.ai-card-hint {
+  margin: 0 0 8px;
+  color: var(--vc-fg-muted);
+  font-size: 12.5px;
+}
+.ai-device {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+}
+.ai-device-code {
+  margin-right: 4px;
+  color: var(--vc-fg-strong);
+  font-family: var(--vc-font-mono);
+  font-size: 20px;
+  font-weight: 600;
+  letter-spacing: 0.15em;
+  user-select: all;
+}
+.ai-card-wait {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin: 8px 0 0;
+  color: var(--vc-fg-muted);
+  font-size: 12px;
+}
+.ai-paste {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin-top: 8px;
+}
+.ai-card-flow .ai-paste {
+  margin-top: 0;
+}
+.ai-mono {
+  font-family: var(--vc-font-mono);
+  font-size: 12.5px;
+}
+.ai-card-desc {
+  margin: 6px 0 0;
+  color: var(--vc-fg-muted);
+  font-size: 12.5px;
+  overflow-wrap: anywhere;
+}
+.ai-card-warning {
+  margin: 8px 0 0;
+  padding: 6px 10px;
+  border-left: 3px solid var(--vc-warning);
+  border-radius: var(--vc-radius-sm);
+  background: var(--vc-warning-soft);
+  color: var(--vc-fg-strong);
+  font-size: 12.5px;
+  overflow-wrap: anywhere;
+}
+.ai-card-error {
+  margin: 6px 0 0;
+  color: var(--vc-danger);
+  font-size: 12.5px;
+}
+.ai-field {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin-top: 10px;
+}
+.ai-field-label {
+  color: var(--vc-fg-strong);
+  font-size: 12.5px;
+  font-weight: 550;
+}
+.ai-model-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  max-width: 420px;
+}
+.ai-pool-settings {
+  margin-top: 10px;
+}
+.ai-pool-settings > summary {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  min-height: 28px;
+  margin-bottom: 6px;
+  color: var(--vc-fg-muted);
+  font-size: 12.5px;
+  font-weight: 550;
+  cursor: pointer;
+  list-style: none;
+}
+.ai-pool-settings > summary::-webkit-details-marker {
+  display: none;
+}
+.ai-pool-settings[open] > summary .ai-settings-chevron {
+  transform: rotate(90deg);
 }
 
 /* text of at least 16px keeps iOS from zooming into a focused input; iOS Safari is matched explicitly too */

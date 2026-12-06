@@ -105,10 +105,9 @@ describe("connections", () => {
       return sseResponse("");
     });
     const keys = createBrowserKeys({ storage: fakeStorage, fetch: fetch as typeof globalThis.fetch, prefix: "t:" });
-    await keys.saveKey("gemini", "  AIza-badger-key-123456  ");
-    expect(storage.get("t:key:gemini")).toBe("AIza-badger-key-123456");
-    expect((await keys.connections()).find((c) => c.id === "gemini")).toMatchObject({ connected: true, account: "AIz...3456" });
-    await keys.transport("gemini")({ dialect: "generate", model: "gemini-2.5-flash", body: { model: "gemini-2.5-flash", contents: [] } });
+    expect(await keys.addKey("google-studio", "  AIza-badger-key-123456  ")).toMatchObject({ hint: "AIz...3456", status: { state: "ok" } });
+    expect((await keys.connections()).find((c) => c.id === "google-studio")).toMatchObject({ connected: true });
+    await keys.transport("google-studio")({ dialect: "generate", model: "gemini-2.5-flash", body: { model: "gemini-2.5-flash", contents: [] } });
     const [url, init] = fetch.mock.calls.at(-1)! as unknown as [string, RequestInit];
     expect(url).toBe("https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:streamGenerateContent?alt=sse");
     expect(JSON.parse(String(init.body))).toEqual({ contents: [] });
@@ -119,7 +118,7 @@ describe("connections", () => {
     const storage = new Map<string, string>();
     const fakeStorage = { getItem: (k: string) => storage.get(k) ?? null, setItem: (k: string, v: string) => void storage.set(k, v), removeItem: (k: string) => void storage.delete(k) } as Storage;
     const keys = createBrowserKeys({ storage: fakeStorage, fetch: (async () => new Response('{"error":{"message":"invalid x-api-key"}}', { status: 401 })) as typeof globalThis.fetch });
-    await expect(keys.saveKey("anthropic", "sk-ant-otter")).rejects.toMatchObject({ kind: "auth" });
+    await expect(keys.addKey("anthropic-claude-platform", "sk-ant-otter")).rejects.toMatchObject({ kind: "auth" });
     expect(storage.size).toBe(0);
   });
 

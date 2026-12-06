@@ -87,7 +87,7 @@ func (chatgptVendor) start(r *http.Request, h *Handler, l *pendingLogin) (startV
 	if err != nil {
 		return startView{}, err
 	}
-	reg := accounts[ChatGPT]
+	reg := accounts[OpenAIOAuth]
 	l.clientID = cmp.Or(reg.ClientID, chatgptDynamicClient)
 	l.hostID = reg.HostID
 	if l.hostID == "" {
@@ -103,7 +103,7 @@ func (chatgptVendor) start(r *http.Request, h *Handler, l *pendingLogin) (startV
 		q.Set("agent_name_hint", h.cfg.AgentName)
 	} else if reg.Connected {
 		// the hint is a convenience: a credential this request cannot open just goes without it
-		if c, err := h.cfg.Store.Load(r, l.user, ChatGPT); err == nil && c != nil && c.IDToken != "" {
+		if c, err := h.cfg.Store.Load(r, l.user, OpenAIOAuth); err == nil && c != nil && c.IDToken != "" {
 			q.Set("id_token_hint", c.IDToken)
 		}
 	}
@@ -282,7 +282,7 @@ func (chatgptVendor) imageModels(context.Context, *Handler, *Credential) ([]mode
 // generateImage calls the Images API with the plan token, the same API and bearer as chat, since the token is issued
 // for api.openai.com.
 func (chatgptVendor) generateImage(ctx context.Context, h *Handler, c *Credential, in imageRequest) (media, error) {
-	req, err := openaiImageRequest(ctx, h.base("chatgpt.api", chatgptDefaultAPI)+"/v1/images/generations", in)
+	req, err := newJSONRequest(ctx, http.MethodPost, h.base("chatgpt.api", chatgptDefaultAPI)+"/v1/images/generations", openaiImageBody(in))
 	if err != nil {
 		return media{}, err
 	}
