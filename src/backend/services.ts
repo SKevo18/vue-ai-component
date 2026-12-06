@@ -267,3 +267,15 @@ export function nextStatus(status: KeyStatus, verdict: Verdict, model: string | 
   const { models: _old, ...rest } = status;
   return { ...rest, models: { ...models, [verdict.model]: { until, ...detail, at } } };
 }
+
+/**
+ * the key's status with its limit for `model` removed, or without a model with every model limit and a limit of the
+ * whole key removed. An invalid key stays invalid.
+ */
+export function clearedStatus(status: KeyStatus, model?: string): KeyStatus {
+  const { models, ...rest } = status;
+  const left = model ? Object.fromEntries(Object.entries(models ?? {}).filter(([id]) => id !== model)) : {};
+  const kept = Object.keys(left).length ? { models: left } : {};
+  if (model || rest.state !== "limited") return { ...rest, ...kept };
+  return { state: "", ...(rest.at && { at: rest.at }) };
+}

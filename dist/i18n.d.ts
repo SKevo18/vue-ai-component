@@ -182,6 +182,7 @@ export declare const en: {
         limited: string;
         limitEnded: string;
         modelLimited: string;
+        clearLimit: string;
         env: string;
         pending: string;
         check: string;

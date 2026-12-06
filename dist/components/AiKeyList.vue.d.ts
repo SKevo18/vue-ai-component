@@ -21,6 +21,8 @@ type __VLS_Props = {
     errors?: Record<string, string>;
     /** adds a key. A rejection shows its message and keeps the form filled. */
     add?: (secret: string, label: string) => Promise<void> | void;
+    /** clears a key's limit for `model`, or all its limits without one. A rejection shows its message at the key. */
+    clear?: (id: string, model?: string) => Promise<void>;
 };
 declare const __VLS_export: import("vue").DefineComponent<__VLS_Props, {}, {}, {}, {}, import("vue").ComponentOptionsMixin, import("vue").ComponentOptionsMixin, {
     toggle: (id: string, enabled: boolean) => any;

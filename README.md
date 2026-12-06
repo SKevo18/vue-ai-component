@@ -98,7 +98,7 @@ Requests take the usable keys of a service in turn. A key is skipped while it is
 
 Chat fails over on the HTTP status only, before the answer streams. When every key failed, the last vendor answer comes back. Without a usable key the request fails with `no_keys`, and with only limited keys with `keys_limited`. Rate limit errors have `retryAt` (epoch milliseconds) when the end of the limit is known, from the pool or from a server's Retry-After. Model lists ignore model limits, and a 2xx clears the limit of its model. The settings show each key's active model limits under it.
 
-Next to the `AiBackend` methods it has `pools()` (secrets masked as `hint`), `addKey(service, secret, label?)` (checks the key by listing models and keeps it when the vendor answers with a limit too), `updateKey(service, id, { label?, enabled? })`, `removeKey(service, id)`, `saveSettings(service, settings)`, `checkKeys(service)` and `clearBrowserKeys()`. `mergeBackends` passes them on, so `AiSettings` finds them on a merged backend.
+Next to the `AiBackend` methods it has `pools()` (secrets masked as `hint`), `addKey(service, secret, label?)` (checks the key by listing models and keeps it when the vendor answers with a limit too), `updateKey(service, id, { label?, enabled? })`, `removeKey(service, id)`, `saveSettings(service, settings)`, `checkKeys(service)`, `clearLimits(service, id, model?)` and `clearBrowserKeys()`. `clearLimits` removes the key's limit for `model`, or without a model every model limit and a limit of the whole key. An invalid key stays invalid. `mergeBackends` passes them on, so `AiSettings` finds them on a merged backend. The settings show a clear button next to each active limit.
 
 ### Service settings
 
@@ -163,6 +163,7 @@ POST   {service}/speech            {"model", "text", "voice", "instructions", "f
 GET    admin/site                  the site document
 PUT    admin/site                  saves it, 422 `validation` with `fields` on errors
 POST   admin/site/{service}/check  checks every enabled key of the service
+POST   admin/site/{service}/keys/{id}/clear   {"model"?}: clears that model's limit, or all limits of the key
 GET    admin/site/{service}/models?use=chat|image|speech
 ```
 
@@ -182,7 +183,7 @@ const backend = mergeBackends(createServerBackend({ baseUrl: "/api/ai" }), creat
 
 ```ts
 import { AiSiteSettings, createSiteAdmin } from "@skevo18/vue-ai-component";
-const admin = createSiteAdmin({ baseUrl: "/api/ai" }); // load(), save(input), check(service), models(service, use)
+const admin = createSiteAdmin({ baseUrl: "/api/ai" }); // load(), save(input), check(service), clearLimits(service, keyId, model?), models(service, use)
 // <AiSiteSettings :admin="admin" :ai="ai" @saved="..." />
 ```
 

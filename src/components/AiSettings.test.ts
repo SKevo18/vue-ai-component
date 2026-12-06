@@ -146,6 +146,24 @@ describe("AiSettings", () => {
   });
 });
 
+describe("AiSettings rate limits", () => {
+  it("clears a key's model limit in the browser pool", async () => {
+    const storage = memoryStorage();
+    const until = new Date(Date.now() + 3_600_000).toISOString();
+    storage.setItem("ai:services", JSON.stringify({ "openai-platform": { keys: [{ id: "a", label: "Den", key: "sk-otter-1234567890", enabled: true, status: { state: "ok", models: { "gpt-otter": { until, at: until } } } }], settings: {} } }));
+    const fetch = vi.fn<typeof globalThis.fetch>(async () => new Response(JSON.stringify({ data: [] }), { headers: { "Content-Type": "application/json" } }));
+    const keys = createBrowserKeys({ storage, fetch, services: ["openai-platform"] });
+    const clearLimits = vi.spyOn(keys, "clearLimits");
+    const wrapper = mount(AiSettings, { props: { ai: settings(keys) } });
+    await flushPromises();
+    await wrapper.get('.ai-key-limits button[aria-label="Clear limit"]').trigger("click");
+    await flushPromises();
+    expect(clearLimits).toHaveBeenCalledWith("openai-platform", "a", "gpt-otter");
+    expect(wrapper.find(".ai-key-limits").exists()).toBe(false);
+    wrapper.unmount();
+  });
+});
+
 describe("AiSettings autofill", () => {
   it("renders no password field and keeps every input away from browser and password manager autofill", async () => {
     const storage = memoryStorage();

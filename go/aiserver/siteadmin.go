@@ -180,6 +180,48 @@ func (h *Handler) adminCheck(w http.ResponseWriter, r *http.Request) error {
 	return writeJSON(w, http.StatusOK, h.adminView(d))
 }
 
+// adminClear lifts the rate limits of one admin or env key. A model in the body lifts only that model's limit,
+// without one every model limit and the key's own limit go. An invalid key stays invalid.
+func (h *Handler) adminClear(w http.ResponseWriter, r *http.Request) error {
+	svc, _, err := h.adminService(r)
+	if err != nil {
+		return err
+	}
+	raw, err := io.ReadAll(http.MaxBytesReader(nil, r.Body, maxBody))
+	if err != nil {
+		return errBad("The request body could not be read.")
+	}
+	var in struct {
+		Model string `json:"model"`
+	}
+	if len(bytes.TrimSpace(raw)) > 0 {
+		if err := json.Unmarshal(raw, &in); err != nil {
+			return errBad("Invalid JSON: " + err.Error())
+		}
+	}
+	id := r.PathValue("id")
+	d, err := h.updateSite(r.Context(), func(d *siteDoc) error {
+		if !slices.ContainsFunc(d.pool(svc, h.cfg.EnvKeys[svc]), func(k poolKey) bool { return k.id == id }) {
+			return errNotFound("Unknown key.")
+		}
+		d.service(svc).changeStatus(id, func(s *keyStatus) {
+			if in.Model != "" {
+				delete(s.Models, in.Model)
+				return
+			}
+			s.Models = nil
+			if s.State == stateLimited {
+				s.State, s.Code, s.Reason, s.Until = "", "", "", time.Time{}
+			}
+		})
+		return nil
+	})
+	if err != nil {
+		return err
+	}
+	return writeJSON(w, http.StatusOK, h.adminView(d))
+}
+
 // adminModels lists the vendor's models of a use through a usable site key, ignoring the allowlist.
 func (h *Handler) adminModels(w http.ResponseWriter, r *http.Request) error {
 	svc, v, err := h.adminService(r)

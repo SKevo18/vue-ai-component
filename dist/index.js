@@ -2882,6 +2882,7 @@ var en = {
 		limited: "Limited, usable again {time}",
 		limitEnded: "Limit ended",
 		modelLimited: "usable again {time}",
+		clearLimit: "Clear limit",
 		env: "Set on the server in {name}. It cannot be removed here.",
 		pending: "Not saved yet",
 		check: "Check keys",
@@ -3132,6 +3133,7 @@ var sk = {
 		limited: "Obmedzený, znova použiteľný {time}",
 		limitEnded: "Obmedzenie skončilo",
 		modelLimited: "znova použiteľný {time}",
+		clearLimit: "Vymazať limit",
 		env: "Nastavený na serveri v premennej {name}. Tu sa nedá odstrániť.",
 		pending: "Zatiaľ neuložený",
 		check: "Overiť kľúče",
@@ -4864,7 +4866,7 @@ function createAi(options) {
 }
 // src/backend/types.ts
 function hasKeyPools(backend) {
-	return !!(backend.pools && backend.addKey && backend.updateKey && backend.removeKey && backend.saveSettings && backend.checkKeys);
+	return !!(backend.pools && backend.addKey && backend.updateKey && backend.removeKey && backend.saveSettings && backend.checkKeys && backend.clearLimits);
 }
 // src/backend/services.ts
 var SERVICES = [
@@ -5120,6 +5122,23 @@ function nextStatus(status, verdict, model, now) {
 				at
 			}
 		}
+	};
+}
+/**
+* the key's status with its limit for `model` removed, or without a model with every model limit and a limit of the
+* whole key removed. An invalid key stays invalid.
+*/
+function clearedStatus(status, model) {
+	const { models, ...rest } = status;
+	const left = model ? Object.fromEntries(Object.entries(models ?? {}).filter(([id]) => id !== model)) : {};
+	const kept = Object.keys(left).length ? { models: left } : {};
+	if (model || rest.state !== "limited") return {
+		...rest,
+		...kept
+	};
+	return {
+		state: "",
+		...rest.at && { at: rest.at }
 	};
 }
 // src/providers/openrouter.ts
@@ -5695,6 +5714,14 @@ function createBrowserKeys(options = {}) {
 			});
 		},
 		checkKeys: async (id) => checkKeys(ctx, keyService(id)),
+		async clearLimits(id, keyId, model) {
+			const s = keyService(id);
+			store.update((doc) => {
+				const k = doc[s]?.keys.find((x) => x.id === keyId);
+				if (!k) throw new AiError("bad_request", "The key is not saved.");
+				k.status = clearedStatus(k.status, model);
+			});
+		},
 		clearBrowserKeys: async () => store.clear(),
 		models: (id, signal) => listModels(ctx, keyService(id), "chat", signal),
 		imageModels: (id, signal) => listModels(ctx, keyService(id), "image", signal),
@@ -5723,6 +5750,7 @@ function mergePools(merged, backends, owner) {
 	merged.removeKey = async (service, id) => (await pool(service)).removeKey(service, id);
 	merged.saveSettings = async (service, settings) => (await pool(service)).saveSettings(service, settings);
 	merged.checkKeys = async (service) => (await pool(service)).checkKeys(service);
+	merged.clearLimits = async (service, id, model) => (await pool(service)).clearLimits(service, id, model);
 }
 /** each id goes to the first backend that lists it. A backend that fails to list is skipped unless all fail. */
 function mergeBackends(...backends) {
@@ -6075,6 +6103,7 @@ function createSiteAdmin(options) {
 		load: async () => (await call("GET", "/admin/site")).data,
 		save: async (input) => (await call("PUT", "/admin/site", input)).data,
 		check: async (service) => (await call("POST", `/admin/site/${segment(service)}/check`)).data,
+		clearLimits: async (service, keyId, model) => (await call("POST", `/admin/site/${segment(service)}/keys/${encodeURIComponent(keyId)}/clear`, model ? { model } : void 0)).data,
 		async models(service, use, signal) {
 			const { data } = await call("GET", `/admin/site/${segment(service)}/models?use=${encodeURIComponent(use)}`, void 0, signal);
 			return data?.models ?? [];
@@ -9652,54 +9681,77 @@ var _hoisted_8$5 = {
 	class: "ai-health ai-health-idle"
 };
 var _hoisted_9$5 = ["tabindex"];
-var _hoisted_10$5 = {
+var _hoisted_10$5 = [
+	"aria-label",
+	"disabled",
+	"onClick"
+];
+var _hoisted_11$5 = {
 	key: 0,
+	class: "ai-spinner"
+};
+var _hoisted_12$5 = {
+	key: 1,
 	class: "ai-key-time"
 };
-var _hoisted_11$5 = ["aria-label"];
-var _hoisted_12$5 = {
+var _hoisted_13$5 = ["aria-label"];
+var _hoisted_14$5 = {
 	key: 0,
 	class: "ai-key-limits"
 };
-var _hoisted_13$5 = ["tabindex"];
-var _hoisted_14$5 = { class: "ai-key-limit-model ai-mono ai-truncate" };
-var _hoisted_15$5 = { class: "ai-key-limit-time" };
-var _hoisted_16$4 = {
-	key: 1,
-	class: "ai-key-reason"
-};
-var _hoisted_17$4 = {
-	key: 2,
-	class: "ai-card-error",
-	role: "alert"
-};
+var _hoisted_15$5 = ["tabindex"];
+var _hoisted_16$4 = { class: "ai-key-limit-model ai-mono ai-truncate" };
+var _hoisted_17$4 = { class: "ai-key-limit-time" };
 var _hoisted_18$4 = [
 	"aria-label",
 	"disabled",
 	"onClick"
 ];
 var _hoisted_19$4 = {
-	key: 1,
-	class: "ai-settings-hint ai-keys-empty"
-};
-var _hoisted_20$4 = [
-	"placeholder",
-	"aria-label",
-	"disabled"
-];
-var _hoisted_21$3 = { class: "ai-paste ai-key-add-secret" };
-var _hoisted_22$2 = [
-	"placeholder",
-	"aria-label",
-	"disabled"
-];
-var _hoisted_23$2 = ["aria-label", "aria-pressed"];
-var _hoisted_24$2 = ["disabled"];
-var _hoisted_25$2 = {
 	key: 0,
 	class: "ai-spinner"
 };
-var _hoisted_26$2 = {
+var _hoisted_20$4 = {
+	key: 1,
+	class: "ai-key-reason"
+};
+var _hoisted_21$3 = {
+	key: 2,
+	class: "ai-card-error",
+	role: "alert"
+};
+var _hoisted_22$2 = {
+	key: 3,
+	class: "ai-card-error",
+	role: "alert"
+};
+var _hoisted_23$2 = [
+	"aria-label",
+	"disabled",
+	"onClick"
+];
+var _hoisted_24$2 = {
+	key: 1,
+	class: "ai-settings-hint ai-keys-empty"
+};
+var _hoisted_25$2 = [
+	"placeholder",
+	"aria-label",
+	"disabled"
+];
+var _hoisted_26$2 = { class: "ai-paste ai-key-add-secret" };
+var _hoisted_27$2 = [
+	"placeholder",
+	"aria-label",
+	"disabled"
+];
+var _hoisted_28$2 = ["aria-label", "aria-pressed"];
+var _hoisted_29$2 = ["disabled"];
+var _hoisted_30$2 = {
+	key: 0,
+	class: "ai-spinner"
+};
+var _hoisted_31$1 = {
 	key: 0,
 	class: "ai-card-error",
 	role: "alert"
@@ -9713,12 +9765,28 @@ var AiKeyList_default = /* @__PURE__ */ defineComponent({
 		locale: {},
 		busy: { type: Boolean },
 		errors: {},
-		add: { type: Function }
+		add: { type: Function },
+		clear: { type: Function }
 	},
 	emits: ["toggle", "remove"],
 	setup(__props, { emit: __emit }) {
 		const props = __props;
 		const emit = __emit;
+		/** the limit being cleared, as `id` or `id model` */
+		const clearing = ref("");
+		const clearErrors = reactive({});
+		async function clearLimit(id, model) {
+			if (!props.clear || clearing.value) return;
+			clearing.value = model ? `${id} ${model}` : id;
+			clearErrors[id] = "";
+			try {
+				await props.clear(id, model);
+			} catch (e) {
+				clearErrors[id] = errorText(e);
+			} finally {
+				clearing.value = "";
+			}
+		}
 		const label = ref("");
 		const secret = ref("");
 		const visible = ref(false);
@@ -9787,10 +9855,21 @@ var AiKeyList_default = /* @__PURE__ */ defineComponent({
 				}, [
 					createElementVNode("div", _hoisted_3$5, [
 						createElementVNode("div", _hoisted_4$5, [createElementVNode("span", _hoisted_5$5, toDisplayString(k.label || k.hint), 1), k.label ? (openBlock(), createElementBlock("span", _hoisted_6$5, toDisplayString(k.hint), 1)) : createCommentVNode("", true)]),
-						createElementVNode("div", _hoisted_7$5, [k.pending ? (openBlock(), createElementBlock("span", _hoisted_8$5, toDisplayString(__props.t("keys.pending")), 1)) : (openBlock(), createElementBlock(Fragment, { key: 1 }, [withDirectives((openBlock(), createElementBlock("span", {
-							class: normalizeClass(["ai-health", `ai-health-${health(k).tone}`]),
-							tabindex: detail(k) ? 0 : void 0
-						}, [createTextVNode(toDisplayString(health(k).text), 1)], 10, _hoisted_9$5)), [[unref(vTooltip), detail(k) || null]]), health(k).time ? (openBlock(), createElementBlock("span", _hoisted_10$5, toDisplayString(health(k).time), 1)) : createCommentVNode("", true)], 64)), k.env ? withDirectives((openBlock(), createElementBlock("span", {
+						createElementVNode("div", _hoisted_7$5, [k.pending ? (openBlock(), createElementBlock("span", _hoisted_8$5, toDisplayString(__props.t("keys.pending")), 1)) : (openBlock(), createElementBlock(Fragment, { key: 1 }, [
+							withDirectives((openBlock(), createElementBlock("span", {
+								class: normalizeClass(["ai-health", `ai-health-${health(k).tone}`]),
+								tabindex: detail(k) ? 0 : void 0
+							}, [createTextVNode(toDisplayString(health(k).text), 1)], 10, _hoisted_9$5)), [[unref(vTooltip), detail(k) || null]]),
+							__props.clear && health(k).tone === "warn" ? withDirectives((openBlock(), createElementBlock("button", {
+								key: 0,
+								"aria-label": __props.t("keys.clearLimit"),
+								type: "button",
+								class: "ai-icon-btn ai-sm ai-clear-limit",
+								disabled: __props.busy || !!clearing.value,
+								onClick: ($event) => clearLimit(k.id)
+							}, [clearing.value === k.id ? (openBlock(), createElementBlock("span", _hoisted_11$5)) : (openBlock(), createBlock(unref(X), { key: 1 }))], 8, _hoisted_10$5)), [[unref(vTooltip), __props.t("keys.clearLimit")]]) : createCommentVNode("", true),
+							health(k).time ? (openBlock(), createElementBlock("span", _hoisted_12$5, toDisplayString(health(k).time), 1)) : createCommentVNode("", true)
+						], 64)), k.env ? withDirectives((openBlock(), createElementBlock("span", {
 							key: 2,
 							"aria-label": __props.t("keys.env", { name: k.env }),
 							role: "img",
@@ -9799,15 +9878,27 @@ var AiKeyList_default = /* @__PURE__ */ defineComponent({
 						}, [createVNode(unref(Server), {
 							size: 13,
 							"aria-hidden": "true"
-						})], 8, _hoisted_11$5)), [[unref(vTooltip), __props.t("keys.env", { name: k.env })]]) : createCommentVNode("", true)]),
-						!k.pending && limits(k).length ? (openBlock(), createElementBlock("ul", _hoisted_12$5, [(openBlock(true), createElementBlock(Fragment, null, renderList(limits(k), (l) => {
+						})], 8, _hoisted_13$5)), [[unref(vTooltip), __props.t("keys.env", { name: k.env })]]) : createCommentVNode("", true)]),
+						!k.pending && limits(k).length ? (openBlock(), createElementBlock("ul", _hoisted_14$5, [(openBlock(true), createElementBlock(Fragment, null, renderList(limits(k), (l) => {
 							return withDirectives((openBlock(), createElementBlock("li", {
 								key: l.model,
 								tabindex: l.detail ? 0 : void 0
-							}, [createElementVNode("span", _hoisted_14$5, toDisplayString(l.model), 1), createElementVNode("span", _hoisted_15$5, toDisplayString(__props.t("keys.modelLimited", { time: l.time })), 1)], 8, _hoisted_13$5)), [[unref(vTooltip), l.detail || null]]);
+							}, [
+								createElementVNode("span", _hoisted_16$4, toDisplayString(l.model), 1),
+								createElementVNode("span", _hoisted_17$4, toDisplayString(__props.t("keys.modelLimited", { time: l.time })), 1),
+								__props.clear ? withDirectives((openBlock(), createElementBlock("button", {
+									key: 0,
+									"aria-label": __props.t("keys.clearLimit"),
+									type: "button",
+									class: "ai-icon-btn ai-sm ai-clear-limit",
+									disabled: __props.busy || !!clearing.value,
+									onClick: ($event) => clearLimit(k.id, l.model)
+								}, [clearing.value === `${k.id} ${l.model}` ? (openBlock(), createElementBlock("span", _hoisted_19$4)) : (openBlock(), createBlock(unref(X), { key: 1 }))], 8, _hoisted_18$4)), [[unref(vTooltip), __props.t("keys.clearLimit")]]) : createCommentVNode("", true)
+							], 8, _hoisted_15$5)), [[unref(vTooltip), l.detail || null]]);
 						}), 128))])) : createCommentVNode("", true),
-						k.status.state === "invalid" && k.status.reason ? (openBlock(), createElementBlock("p", _hoisted_16$4, toDisplayString(k.status.reason), 1)) : createCommentVNode("", true),
-						__props.errors?.[k.id] ? (openBlock(), createElementBlock("p", _hoisted_17$4, toDisplayString(__props.errors[k.id]), 1)) : createCommentVNode("", true)
+						k.status.state === "invalid" && k.status.reason ? (openBlock(), createElementBlock("p", _hoisted_20$4, toDisplayString(k.status.reason), 1)) : createCommentVNode("", true),
+						__props.errors?.[k.id] ? (openBlock(), createElementBlock("p", _hoisted_21$3, toDisplayString(__props.errors[k.id]), 1)) : createCommentVNode("", true),
+						clearErrors[k.id] ? (openBlock(), createElementBlock("p", _hoisted_22$2, toDisplayString(clearErrors[k.id]), 1)) : createCommentVNode("", true)
 					]),
 					createVNode(AiSwitch_default, {
 						"model-value": k.enabled,
@@ -9827,9 +9918,9 @@ var AiKeyList_default = /* @__PURE__ */ defineComponent({
 						class: "ai-icon-btn",
 						disabled: __props.busy,
 						onClick: ($event) => emit("remove", k.id)
-					}, [createVNode(unref(Trash2))], 8, _hoisted_18$4)), [[unref(vTooltip), __props.t("keys.remove")]]) : createCommentVNode("", true)
+					}, [createVNode(unref(Trash2))], 8, _hoisted_23$2)), [[unref(vTooltip), __props.t("keys.remove")]]) : createCommentVNode("", true)
 				], 2);
-			}), 128))])) : (openBlock(), createElementBlock("p", _hoisted_19$4, toDisplayString(__props.t("keys.none")), 1)), __props.add ? (openBlock(), createElementBlock("form", mergeProps({
+			}), 128))])) : (openBlock(), createElementBlock("p", _hoisted_24$2, toDisplayString(__props.t("keys.none")), 1)), __props.add ? (openBlock(), createElementBlock("form", mergeProps({
 				key: 2,
 				class: "ai-key-add"
 			}, unref(NO_AUTOFILL), { onSubmit: withModifiers(submit, ["prevent"]) }), [
@@ -9841,8 +9932,8 @@ var AiKeyList_default = /* @__PURE__ */ defineComponent({
 					placeholder: __props.t("keys.labelPlaceholder"),
 					"aria-label": __props.t("keys.label"),
 					disabled: adding.value || __props.busy
-				}, unref(NO_AUTOFILL)), null, 16, _hoisted_20$4), [[vModelText, label.value]]),
-				createElementVNode("div", _hoisted_21$3, [
+				}, unref(NO_AUTOFILL)), null, 16, _hoisted_25$2), [[vModelText, label.value]]),
+				createElementVNode("div", _hoisted_26$2, [
 					withDirectives(createElementVNode("input", mergeProps({
 						"onUpdate:modelValue": _cache[1] || (_cache[1] = ($event) => secret.value = $event),
 						type: "text",
@@ -9853,21 +9944,21 @@ var AiKeyList_default = /* @__PURE__ */ defineComponent({
 						spellcheck: "false",
 						autocapitalize: "off",
 						disabled: adding.value || __props.busy
-					}, unref(NO_AUTOFILL)), null, 16, _hoisted_22$2), [[vModelText, secret.value]]),
+					}, unref(NO_AUTOFILL)), null, 16, _hoisted_27$2), [[vModelText, secret.value]]),
 					withDirectives((openBlock(), createElementBlock("button", {
 						type: "button",
 						class: "ai-icon-btn",
 						"aria-label": visible.value ? __props.t("connections.hideKey") : __props.t("connections.showKey"),
 						"aria-pressed": visible.value,
 						onClick: _cache[2] || (_cache[2] = ($event) => visible.value = !visible.value)
-					}, [visible.value ? (openBlock(), createBlock(unref(EyeOff), { key: 0 })) : (openBlock(), createBlock(unref(Eye), { key: 1 }))], 8, _hoisted_23$2)), [[unref(vTooltip), visible.value ? __props.t("connections.hideKey") : __props.t("connections.showKey")]]),
+					}, [visible.value ? (openBlock(), createBlock(unref(EyeOff), { key: 0 })) : (openBlock(), createBlock(unref(Eye), { key: 1 }))], 8, _hoisted_28$2)), [[unref(vTooltip), visible.value ? __props.t("connections.hideKey") : __props.t("connections.showKey")]]),
 					createElementVNode("button", {
 						type: "submit",
 						class: "ai-btn ai-sm",
 						disabled: adding.value || __props.busy || !secret.value.trim()
-					}, [adding.value ? (openBlock(), createElementBlock("span", _hoisted_25$2)) : createCommentVNode("", true), createTextVNode(toDisplayString(adding.value ? __props.t("keys.adding") : __props.t("keys.add")), 1)], 8, _hoisted_24$2)
+					}, [adding.value ? (openBlock(), createElementBlock("span", _hoisted_30$2)) : createCommentVNode("", true), createTextVNode(toDisplayString(adding.value ? __props.t("keys.adding") : __props.t("keys.add")), 1)], 8, _hoisted_29$2)
 				]),
-				addError.value ? (openBlock(), createElementBlock("p", _hoisted_26$2, toDisplayString(addError.value), 1)) : createCommentVNode("", true)
+				addError.value ? (openBlock(), createElementBlock("p", _hoisted_31$1, toDisplayString(addError.value), 1)) : createCommentVNode("", true)
 			], 16)) : createCommentVNode("", true)]);
 		};
 	}
@@ -10213,6 +10304,10 @@ var AiKeyPoolCard_default = /* @__PURE__ */ defineComponent({
 			await props.keys.addKey(service.value, secret, label);
 			emit("changed");
 		}
+		async function clear(keyId, model) {
+			await props.keys.clearLimits(service.value, keyId, model);
+			emit("changed");
+		}
 		const check = () => act(async () => {
 			checking.value = true;
 			try {
@@ -10262,6 +10357,7 @@ var AiKeyPoolCard_default = /* @__PURE__ */ defineComponent({
 					locale: __props.ai.locale(),
 					busy: busy.value,
 					add,
+					clear,
 					onToggle: _cache[0] || (_cache[0] = (id, enabled) => act(() => __props.keys.updateKey(service.value, id, { enabled }))),
 					onRemove: _cache[1] || (_cache[1] = (id) => act(() => __props.keys.removeKey(service.value, id)))
 				}, null, 8, [
@@ -11223,6 +11319,17 @@ var AiSiteSettings_default = /* @__PURE__ */ defineComponent({
 				checking.value = null;
 			}
 		}
+		/** clears a limit right away and takes the new health into the draft, keeping its unsaved edits */
+		function clearLimits(s) {
+			return async (keyId, model) => {
+				const doc = await props.admin.clearLimits(s, keyId, model);
+				baseline.value = doc;
+				for (const service of KEY_SERVICES) for (const key of draft.value?.services[service].keys ?? []) {
+					const fresh = doc.services[service]?.keys.find((k) => k.id === key.id);
+					if (fresh && !key.pending) key.status = fresh.status;
+				}
+			};
+		}
 		function discard() {
 			if (baseline.value) apply(baseline.value);
 			saveError.value = "";
@@ -11314,6 +11421,7 @@ var AiSiteSettings_default = /* @__PURE__ */ defineComponent({
 								busy: saving.value,
 								errors: keyErrors(s),
 								add: addKey(s),
+								clear: clearLimits(s),
 								onToggle: (id, enabled) => toggle(s, id, enabled),
 								onRemove: (id) => remove(s, id)
 							}, null, 8, [
@@ -11323,6 +11431,7 @@ var AiSiteSettings_default = /* @__PURE__ */ defineComponent({
 								"busy",
 								"errors",
 								"add",
+								"clear",
 								"onToggle",
 								"onRemove"
 							]),

@@ -381,6 +381,8 @@ export interface SiteAdminClient {
   save(input: SiteAdminInput): Promise<SiteAdmin>;
   /** verifies every enabled key of the service by listing models */
   check(service: KeyServiceId): Promise<SiteAdmin>;
+  /** removes a site key's limit for `model`, or all its limits. An invalid key stays invalid. */
+  clearLimits(service: KeyServiceId, keyId: string, model?: string): Promise<SiteAdmin>;
   /** the vendor's models through a usable site key, ignoring the allowlist */
   models(service: KeyServiceId, use: ServiceUse, signal?: AbortSignal): Promise<AiModel[]>;
 }
@@ -398,6 +400,7 @@ export function createSiteAdmin(options: SiteAdminOptions): SiteAdminClient {
     load: async () => (await call<SiteAdmin>("GET", "/admin/site")).data,
     save: async (input) => (await call<SiteAdmin>("PUT", "/admin/site", input)).data,
     check: async (service) => (await call<SiteAdmin>("POST", `/admin/site/${segment(service)}/check`)).data,
+    clearLimits: async (service, keyId, model) => (await call<SiteAdmin>("POST", `/admin/site/${segment(service)}/keys/${encodeURIComponent(keyId)}/clear`, model ? { model } : undefined)).data,
     async models(service, use, signal) {
       const { data } = await call<{ models?: AiModel[] }>("GET", `/admin/site/${segment(service)}/models?use=${encodeURIComponent(use)}`, undefined, signal);
       return data?.models ?? [];

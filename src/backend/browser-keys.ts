@@ -3,7 +3,7 @@ import { toAiError } from "../core/sse";
 import { AiError } from "../core/types";
 import { audioType, GEMINI_VOICES, geminiImageBody, geminiInline, geminiKind, geminiOrder, geminiSpeechBody, openaiImage, openaiImageBody, openaiSpeechBody, openaiSpeechModels, playableAudio, type GeminiAnswer } from "../providers/media";
 import { openrouterAudioType, openrouterChatModels, openrouterImage, openrouterImageBody, openrouterImageModels, openrouterSpeechBody, openrouterSpeechModels, openrouterSpeechOptions, type OpenRouterModel } from "../providers/openrouter";
-import { deepMerge, judge, KEY_SERVICES, nextStatus, SERVICE_INFO, settingsErrors, usableAt, usableKey, type KeyServiceId, type KeyStatus, type ServiceSettings, type ServiceUse, type Verdict } from "./services";
+import { clearedStatus, deepMerge, judge, KEY_SERVICES, nextStatus, SERVICE_INFO, settingsErrors, usableAt, usableKey, type KeyServiceId, type KeyStatus, type ServiceSettings, type ServiceUse, type Verdict } from "./services";
 import { hasKeyPools, type AiBackend, type AiConnection, type AiModel, type BrowserKey, type BrowserPool, type ChatTransport, type ImageRequest, type KeyPools, type MediaBackend, type MediaContent, type SpeechRequest } from "./types";
 
 const ORIGINS: Record<KeyServiceId, string> = {
@@ -512,6 +512,14 @@ export function createBrowserKeys(options: BrowserKeysOptions = {}): BrowserKeys
       });
     },
     checkKeys: async (id) => checkKeys(ctx, keyService(id)),
+    async clearLimits(id, keyId, model) {
+      const s = keyService(id);
+      store.update((doc) => {
+        const k = doc[s]?.keys.find((x) => x.id === keyId);
+        if (!k) throw new AiError("bad_request", "The key is not saved.");
+        k.status = clearedStatus(k.status, model);
+      });
+    },
     clearBrowserKeys: async () => store.clear(),
     models: (id, signal) => listModels(ctx, keyService(id), "chat", signal),
     imageModels: (id, signal) => listModels(ctx, keyService(id), "image", signal),
@@ -542,6 +550,7 @@ function mergePools(merged: AiBackend, backends: AiBackend[], owner: (id: string
   merged.removeKey = async (service, id) => (await pool(service)).removeKey(service, id);
   merged.saveSettings = async (service, settings) => (await pool(service)).saveSettings(service, settings);
   merged.checkKeys = async (service) => (await pool(service)).checkKeys(service);
+  merged.clearLimits = async (service, id, model) => (await pool(service)).clearLimits(service, id, model);
 }
 
 /** each id goes to the first backend that lists it. A backend that fails to list is skipped unless all fail. */

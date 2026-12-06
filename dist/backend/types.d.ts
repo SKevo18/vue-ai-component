@@ -99,6 +99,8 @@ export interface AiBackend {
     saveSettings?(service: KeyServiceId, settings: ServiceSettings): Promise<void>;
     /** lists models with every enabled key of the service and records their health */
     checkKeys?(service: KeyServiceId): Promise<BrowserPool>;
+    /** removes a key's limit for `model`, or all its model limits and a limit of the whole key. An invalid key stays invalid. */
+    clearLimits?(service: KeyServiceId, keyId: string, model?: string): Promise<void>;
     /** removes only browser-stored API keys, never site keys or subscription credentials */
     clearBrowserKeys?(): Promise<void>;
     models(id: string, signal?: AbortSignal): Promise<AiModel[]>;
@@ -113,5 +115,5 @@ export interface AiBackend {
 /** the media methods of a backend that always has them, such as the server, browser-key and merged backends */
 export type MediaBackend = Required<Pick<AiBackend, "imageModels" | "generateImage" | "speechModels" | "synthesizeSpeech">>;
 /** the methods of a backend with the user's own key pools, such as createBrowserKeys or a merge with it */
-export type KeyPools = Required<Pick<AiBackend, "pools" | "addKey" | "updateKey" | "removeKey" | "saveSettings" | "checkKeys">>;
+export type KeyPools = Required<Pick<AiBackend, "pools" | "addKey" | "updateKey" | "removeKey" | "saveSettings" | "checkKeys" | "clearLimits">>;
 export declare function hasKeyPools(backend: AiBackend): backend is AiBackend & KeyPools;

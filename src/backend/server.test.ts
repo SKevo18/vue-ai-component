@@ -122,6 +122,23 @@ describe("server backend media", () => {
   });
 });
 
+describe("site admin limits", () => {
+  it("clears one model's limit or all limits of a site key", async () => {
+    const calls: { path: string; body: unknown }[] = [];
+    const fetch = vi.fn<typeof globalThis.fetch>(async (input, init) => {
+      calls.push({ path: String(input).replace("/api/ai", ""), body: init?.body ? JSON.parse(String(init.body)) : undefined });
+      return json({ logins: {}, services: {}, env: {} });
+    });
+    const admin = createSiteAdmin({ baseUrl: "/api/ai", fetch });
+    await admin.clearLimits("google-studio", "key/1", "gemini-otter:free");
+    await admin.clearLimits("google-studio", "key/1");
+    expect(calls).toEqual([
+      { path: "/admin/site/google-studio/keys/key%2F1/clear", body: { model: "gemini-otter:free" } },
+      { path: "/admin/site/google-studio/keys/key%2F1/clear", body: undefined },
+    ]);
+  });
+});
+
 describe("site admin client", () => {
   it("calls the admin routes and reads the field paths of a validation error", async () => {
     const site = { logins: { "openai-oauth": true }, services: {}, env: {} };

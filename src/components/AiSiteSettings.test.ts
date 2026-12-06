@@ -32,6 +32,12 @@ function admin(save: (input: SiteAdminInput) => Promise<SiteAdmin> = async () =>
       return save(input);
     }),
     check: async () => site(),
+    clearLimits: vi.fn(async () => {
+      const doc = site();
+      const school = doc.services["google-studio"].keys[0];
+      if (school) school.status = { state: "ok", at: school.status.at };
+      return doc;
+    }),
     models: async () => [{ id: "gemini-otter" }],
   };
 }
@@ -39,6 +45,20 @@ function admin(save: (input: SiteAdminInput) => Promise<SiteAdmin> = async () =>
 const studio = (w: ReturnType<typeof mount>) => w.findAll(".ai-site-service").find((c) => c.text().includes("Google AI Studio"));
 
 describe("AiSiteSettings", () => {
+  it("clears a model limit right away and keeps the unsaved edits", async () => {
+    const client = admin();
+    const w = mount(AiSiteSettings, { props: { admin: client } });
+    await flushPromises();
+    await w.findAll(".ai-site-logins input").at(1)?.setValue(true);
+    await studio(w)?.get('.ai-key-limits button[aria-label="Clear limit"]').trigger("click");
+    await flushPromises();
+    expect(client.clearLimits).toHaveBeenCalledWith("google-studio", "3f9a1c2b7d4e5f60", "gemini-otter-image");
+    expect(studio(w)?.find(".ai-key-limits").exists()).toBe(false);
+    expect(w.get(".ai-site-state").text()).toBe("Unsaved changes");
+    expect(client.save).not.toHaveBeenCalled();
+    w.unmount();
+  });
+
   it("lists the sign-ins in service order and shows the active model limits of a key", async () => {
     const w = mount(AiSiteSettings, { props: { admin: admin() } });
     await flushPromises();

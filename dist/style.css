@@ -1973,6 +1973,16 @@ button.ai-chip {
 .ai-key-limit-time {
   color: var(--vc-warning);
 }
+.ai-icon-btn.ai-clear-limit {
+  width: 20px;
+  height: 20px;
+  align-self: center;
+}
+.ai-icon-btn.ai-clear-limit svg,
+.ai-clear-limit .ai-spinner {
+  width: 12px;
+  height: 12px;
+}
 .ai-key-reason {
   margin: 4px 0 0;
   color: var(--vc-danger);

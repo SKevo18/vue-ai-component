@@ -112,3 +112,8 @@ export declare function vendorError(body: string): {
 export declare function judge(status: number, headers: Headers, body: string, now: number, model?: string): Verdict;
 /** the key's status after a verdict on a request for `model`. Ended model limits are dropped. */
 export declare function nextStatus(status: KeyStatus, verdict: Verdict, model: string | undefined, now: number): KeyStatus;
+/**
+ * the key's status with its limit for `model` removed, or without a model with every model limit and a limit of the
+ * whole key removed. An invalid key stays invalid.
+ */
+export declare function clearedStatus(status: KeyStatus, model?: string): KeyStatus;

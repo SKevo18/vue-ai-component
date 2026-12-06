@@ -81,6 +81,15 @@ export function playgroundSiteAdmin(): SiteAdminClient {
       for (const k of site.services[s].keys) if (k.enabled) k.status = { state: "ok", at: new Date().toISOString() };
       return copy();
     },
+    async clearLimits(s, keyId, model) {
+      const key = site.services[s].keys.find((k) => k.id === keyId);
+      if (key) {
+        const { models = {}, ...rest } = key.status;
+        const left = model ? Object.fromEntries(Object.entries(models).filter(([id]) => id !== model)) : {};
+        key.status = !model && rest.state === "limited" ? { state: "" } : { ...rest, ...(Object.keys(left).length && { models: left }) };
+      }
+      return copy();
+    },
     models: async (s, use) => (s === "google-studio" ? [{ id: use === "speech" ? "gemini-3.8-flash-tts" : use === "image" ? "gemini-3-pro-image" : "gemini-3.5-flash" }] : [{ id: "gpt-5" }]),
   };
 }

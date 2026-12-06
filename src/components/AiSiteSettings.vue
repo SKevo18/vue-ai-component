@@ -160,6 +160,20 @@ async function check(s: KeyServiceId) {
   }
 }
 
+/** clears a limit right away and takes the new health into the draft, keeping its unsaved edits */
+function clearLimits(s: KeyServiceId) {
+  return async (keyId: string, model?: string) => {
+    const doc = await props.admin.clearLimits(s, keyId, model);
+    baseline.value = doc;
+    for (const service of KEY_SERVICES) {
+      for (const key of draft.value?.services[service].keys ?? []) {
+        const fresh = doc.services[service]?.keys.find((k) => k.id === key.id);
+        if (fresh && !key.pending) key.status = fresh.status;
+      }
+    }
+  };
+}
+
 function discard() {
   if (baseline.value) apply(baseline.value);
   saveError.value = "";
@@ -221,6 +235,7 @@ onMounted(load);
               :busy="saving"
               :errors="keyErrors(s)"
               :add="addKey(s)"
+              :clear="clearLimits(s)"
               @toggle="(id, enabled) => toggle(s, id, enabled)"
               @remove="(id) => remove(s, id)"
             />

@@ -1,6 +1,6 @@
 <script setup lang="ts">
-import { Eye, EyeOff, Server, Trash2 } from "@lucide/vue";
-import { ref } from "vue";
+import { Eye, EyeOff, Server, Trash2, X } from "@lucide/vue";
+import { reactive, ref } from "vue";
 import type { KeyStatus } from "../backend/services";
 import { errorText } from "../core/types";
 import type { Translate } from "../i18n";
@@ -31,8 +31,27 @@ const props = defineProps<{
   errors?: Record<string, string>;
   /** adds a key. A rejection shows its message and keeps the form filled. */
   add?: (secret: string, label: string) => Promise<void> | void;
+  /** clears a key's limit for `model`, or all its limits without one. A rejection shows its message at the key. */
+  clear?: (id: string, model?: string) => Promise<void>;
 }>();
 const emit = defineEmits<{ toggle: [id: string, enabled: boolean]; remove: [id: string] }>();
+
+/** the limit being cleared, as `id` or `id model` */
+const clearing = ref("");
+const clearErrors = reactive<Record<string, string>>({});
+
+async function clearLimit(id: string, model?: string) {
+  if (!props.clear || clearing.value) return;
+  clearing.value = model ? `${id} ${model}` : id;
+  clearErrors[id] = "";
+  try {
+    await props.clear(id, model);
+  } catch (e) {
+    clearErrors[id] = errorText(e);
+  } finally {
+    clearing.value = "";
+  }
+}
 
 const label = ref("");
 const secret = ref("");
@@ -92,6 +111,9 @@ async function submit() {
             <span v-if="k.pending" class="ai-health ai-health-idle">{{ t("keys.pending") }}</span>
             <template v-else>
               <span v-tooltip="detail(k) || null" class="ai-health" :class="`ai-health-${health(k).tone}`" :tabindex="detail(k) ? 0 : undefined">{{ health(k).text }}</span>
+              <button v-if="clear && health(k).tone === 'warn'" v-tooltip="t('keys.clearLimit')" :aria-label="t('keys.clearLimit')" type="button" class="ai-icon-btn ai-sm ai-clear-limit" :disabled="busy || !!clearing" @click="clearLimit(k.id)">
+                <span v-if="clearing === k.id" class="ai-spinner" /><X v-else />
+              </button>
               <span v-if="health(k).time" class="ai-key-time">{{ health(k).time }}</span>
             </template>
             <span v-if="k.env" v-tooltip="t('keys.env', { name: k.env })" :aria-label="t('keys.env', { name: k.env })" role="img" class="ai-key-env" tabindex="0"><Server :size="13" aria-hidden="true" /></span>
@@ -100,10 +122,14 @@ async function submit() {
             <li v-for="l in limits(k)" :key="l.model" v-tooltip="l.detail || null" :tabindex="l.detail ? 0 : undefined">
               <span class="ai-key-limit-model ai-mono ai-truncate">{{ l.model }}</span>
               <span class="ai-key-limit-time">{{ t("keys.modelLimited", { time: l.time }) }}</span>
+              <button v-if="clear" v-tooltip="t('keys.clearLimit')" :aria-label="t('keys.clearLimit')" type="button" class="ai-icon-btn ai-sm ai-clear-limit" :disabled="busy || !!clearing" @click="clearLimit(k.id, l.model)">
+                <span v-if="clearing === `${k.id} ${l.model}`" class="ai-spinner" /><X v-else />
+              </button>
             </li>
           </ul>
           <p v-if="k.status.state === 'invalid' && k.status.reason" class="ai-key-reason">{{ k.status.reason }}</p>
           <p v-if="errors?.[k.id]" class="ai-card-error" role="alert">{{ errors[k.id] }}</p>
+          <p v-if="clearErrors[k.id]" class="ai-card-error" role="alert">{{ clearErrors[k.id] }}</p>
         </div>
         <AiSwitch :model-value="k.enabled" :aria-label="t('keys.enabled')" :disabled="busy" @update:model-value="emit('toggle', k.id, $event)" />
         <button v-if="!k.env" v-tooltip="t('keys.remove')" :aria-label="t('keys.remove')" type="button" class="ai-icon-btn" :disabled="busy" @click="emit('remove', k.id)"><Trash2 /></button>
@@ -249,6 +275,16 @@ async function submit() {
 }
 .ai-key-limit-time {
   color: var(--vc-warning);
+}
+.ai-icon-btn.ai-clear-limit {
+  width: 20px;
+  height: 20px;
+  align-self: center;
+}
+.ai-icon-btn.ai-clear-limit svg,
+.ai-clear-limit .ai-spinner {
+  width: 12px;
+  height: 12px;
 }
 .ai-key-reason {
   margin: 4px 0 0;

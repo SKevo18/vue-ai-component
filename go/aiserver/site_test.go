@@ -3,6 +3,8 @@ package aiserver_test
 import (
 	"bytes"
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"io"
 	"net/http"
@@ -657,4 +659,51 @@ func TestEnvKeys(t *testing.T) {
 	if !reflect.DeepEqual(got, want) {
 		t.Fatalf("EnvKeys = %v, want %v", got, want)
 	}
+}
+
+func TestSiteClearLimits(t *testing.T) {
+	const later = "2099-01-01T00:00:00Z"
+	const env = "sk-otter-env-0001"
+	limits := `"models":{"gpt-a":{"until":"` + later + `","code":"429","at":"2026-01-01T00:00:00Z"},"gpt-b":{"until":"` + later + `","code":"402","at":"2026-01-01T00:00:00Z"}}`
+	doc := `{"version":1,"services":{"openai-platform":{
+		"keys":[
+			{"id":"k1","label":"Otter","enabled":true,"secret":"sk-otter-1","status":{"state":"limited","code":"insufficient_quota","reason":"spent","until":"` + later + `",` + limits + `}},
+			{"id":"k2","label":"Badger","enabled":true,"secret":"sk-badger-2","status":{"state":"invalid","code":"401","reason":"bad key",` + limits + `}}],
+		"env":{"` + envID(env) + `":{"status":{"state":"limited","until":"` + later + `",` + limits + `}}}}}}`
+	e := newSiteEnv(t, doc, func(c *aiserver.Config) {
+		c.EnvKeys = map[string][]string{aiserver.OpenAIPlatform: {env}}
+	})
+	clear := func(user, id, body string) *httptest.ResponseRecorder {
+		return e.call(user, http.MethodPost, "/admin/site/openai-platform/keys/"+id+"/clear", body)
+	}
+
+	e.expect(clear("alice", "k1", ""), http.StatusForbidden, "forbidden", "not an admin")
+	e.expect(clear("admin", "k9", ""), http.StatusNotFound, "not_found", "unknown key")
+	e.expect(e.call("admin", http.MethodPost, "/admin/site/nope/keys/k1/clear", ""), http.StatusNotFound, "not_found", "unknown service")
+
+	e.expect(clear("admin", "k1", `{"model":"gpt-a"}`), http.StatusOK, `"services"`, "clear one model")
+	if st := e.key(aiserver.OpenAIPlatform, "k1").Status; st.State != "limited" || st.Code != "insufficient_quota" || len(st.Models) != 1 || st.Models["gpt-b"].Code != "402" {
+		t.Fatalf("after clearing gpt-a = %+v", st)
+	}
+	e.expect(clear("admin", "k1", ""), http.StatusOK, `"services"`, "clear all")
+	if st := e.key(aiserver.OpenAIPlatform, "k1").Status; st.State != "" || st.Code != "" || st.Reason != "" || !st.Until.IsZero() || st.Models != nil {
+		t.Fatalf("after clearing all = %+v", st)
+	}
+	e.expect(clear("admin", envID(env), "{}"), http.StatusOK, `"services"`, "clear an env key")
+	if st := e.key(aiserver.OpenAIPlatform, envID(env)).Status; st.State != "" || st.Models != nil {
+		t.Fatalf("env key after clearing = %+v", st)
+	}
+	e.expect(clear("admin", "k2", ""), http.StatusOK, `"services"`, "clear an invalid key")
+	if st := e.key(aiserver.OpenAIPlatform, "k2").Status; st.State != "invalid" || st.Code != "401" || st.Reason != "bad key" || st.Models != nil {
+		t.Fatalf("invalid key after clearing = %+v", st)
+	}
+	if strings.Contains(e.site.raw(), "gpt-a") {
+		t.Fatalf("stored document keeps cleared limits: %s", e.site.raw())
+	}
+}
+
+// envID is the id the handler gives an env key.
+func envID(secret string) string {
+	sum := sha256.Sum256([]byte(secret))
+	return "env-" + hex.EncodeToString(sum[:4])
 }

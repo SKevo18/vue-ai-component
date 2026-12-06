@@ -113,6 +113,8 @@ export interface SiteAdminClient {
     save(input: SiteAdminInput): Promise<SiteAdmin>;
     /** verifies every enabled key of the service by listing models */
     check(service: KeyServiceId): Promise<SiteAdmin>;
+    /** removes a site key's limit for `model`, or all its limits. An invalid key stays invalid. */
+    clearLimits(service: KeyServiceId, keyId: string, model?: string): Promise<SiteAdmin>;
     /** the vendor's models through a usable site key, ignoring the allowlist */
     models(service: KeyServiceId, use: ServiceUse, signal?: AbortSignal): Promise<AiModel[]>;
 }

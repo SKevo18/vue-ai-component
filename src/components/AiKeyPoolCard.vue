@@ -53,6 +53,11 @@ async function add(secret: string, label: string) {
   emit("changed");
 }
 
+async function clear(keyId: string, model?: string) {
+  await props.keys.clearLimits(service.value, keyId, model);
+  emit("changed");
+}
+
 const check = () =>
   act(async () => {
     checking.value = true;
@@ -91,6 +96,7 @@ const saveSettings = () =>
       :locale="ai.locale()"
       :busy="busy"
       :add="add"
+      :clear="clear"
       @toggle="(id, enabled) => act(() => keys.updateKey(service, id, { enabled }))"
       @remove="(id) => act(() => keys.removeKey(service, id))"
     />

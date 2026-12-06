@@ -222,6 +222,31 @@ describe("browser key pools", () => {
     expect((await keys.pools())["openai-platform"]?.keys.map((k) => k.hint)).toEqual(["sk-...good", "sk-...busy"]);
   });
 
+  it("clears one model limit, or every limit, and leaves an invalid key invalid", async () => {
+    const later = new Date(Date.now() + 3_600_000).toISOString();
+    const limit = { until: later, at: later };
+    const storage = memoryStorage();
+    storage.setItem(
+      "ai:services",
+      JSON.stringify({
+        "google-studio": {
+          keys: [
+            { id: "a", label: "", key: "AIza-otter-1", enabled: true, status: { state: "limited", until: later, models: { "gemini-otter": limit, "gemini-badger": limit } } },
+            { id: "b", label: "", key: "AIza-otter-2", enabled: true, status: { state: "invalid", reason: "revoked", models: { "gemini-otter": limit } } },
+          ],
+          settings: {},
+        },
+      }),
+    );
+    const keys = createBrowserKeys({ storage });
+    await keys.clearLimits("google-studio", "a", "gemini-otter");
+    expect((await statuses(keys, "google-studio")).a).toEqual({ state: "limited", until: later, models: { "gemini-badger": limit } });
+    await keys.clearLimits("google-studio", "a");
+    expect((await statuses(keys, "google-studio")).a).toEqual({ state: "" });
+    await keys.clearLimits("google-studio", "b");
+    expect((await statuses(keys, "google-studio")).b).toEqual({ state: "invalid", reason: "revoked" });
+  });
+
   it("gives an invalid key another chance when it is switched back on or checked", async () => {
     let valid = false;
     const { fetch } = vendor(() => (valid ? json({ data: [] }) : json({ error: { message: "revoked" } }, 401)));

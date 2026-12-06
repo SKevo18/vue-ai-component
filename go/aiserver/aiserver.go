@@ -27,6 +27,7 @@
 //	PUT    admin/site                     changes sign-in toggles, key pools and service settings, answers the document
 //	POST   admin/site/{service}/check     lists models with every enabled key and records their health
 //	GET    admin/site/{service}/models    ?use=chat|image|speech, the vendor's list through a site key
+//	POST   admin/site/{service}/keys/{id}/clear  {"model"?} lifts a key's rate limits, answers the document
 //
 // Every route that takes a {service} serves a login service with the user's sign-in and a key service with the site
 // pool. A service without images or speech answers the media routes with 404 not_supported. Images come from the
@@ -217,6 +218,7 @@ func New(cfg Config) *Handler {
 	handle("PUT admin/site", h.adminPut)
 	handle("POST admin/site/{service}/check", h.adminCheck)
 	handle("GET admin/site/{service}/models", h.adminModels)
+	handle("POST admin/site/{service}/keys/{id}/clear", h.adminClear)
 	return h
 }
 
