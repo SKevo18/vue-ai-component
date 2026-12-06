@@ -273,7 +273,7 @@ func (openrouterVendor) synthesizeSpeech(ctx context.Context, h *Handler, c *Cre
 		format = "wav"
 	}
 	body := map[string]any{"model": in.Model, "input": in.Text, "response_format": format}
-	if voice := in.Voice; voice != "" {
+	if voice := knownVoice(sm.voices, in.Voice); voice != "" {
 		body["voice"] = voice
 	} else if len(sm.voices) > 0 {
 		body["voice"] = sm.voices[0]

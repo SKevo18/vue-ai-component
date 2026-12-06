@@ -46,9 +46,15 @@ function speechFormat(options: SpeechOptions, wanted: SpeechRequest["format"]): 
   return options.formats.includes("wav") ? "wav" : "pcm";
 }
 
+/** the voice as the list spells it when it names the same one in another case, else as given */
+export function knownVoice(voices: readonly string[], voice: string | undefined): string {
+  if (!voice) return "";
+  return voices.find((v) => v === voice) ?? voices.find((v) => v.toLowerCase() === voice.toLowerCase()) ?? voice;
+}
+
 /** the body of `/audio/speech`. Instructions go only to models that take them. */
 export function openrouterSpeechBody(request: SpeechRequest, options: SpeechOptions): Record<string, unknown> {
-  const voice = request.voice || options.voices[0];
+  const voice = knownVoice(options.voices, request.voice) || options.voices[0];
   const instructions = options.instructions ? request.instructions?.trim() : undefined;
   return { model: request.model, input: request.text, ...(voice && { voice }), response_format: speechFormat(options, request.format), ...(instructions && { instructions }) };
 }

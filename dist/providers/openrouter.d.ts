@@ -29,6 +29,8 @@ export interface SpeechOptions {
 export declare function openrouterSpeechOptions(model: OpenRouterModel | undefined): SpeechOptions;
 /** the models of `/audio/speech/models` with their published voices */
 export declare function openrouterSpeechModels(list: OpenRouterModel[]): AiModel[];
+/** the voice as the list spells it when it names the same one in another case, else as given */
+export declare function knownVoice(voices: readonly string[], voice: string | undefined): string;
 /** the body of `/audio/speech`. Instructions go only to models that take them. */
 export declare function openrouterSpeechBody(request: SpeechRequest, options: SpeechOptions): Record<string, unknown>;
 /**

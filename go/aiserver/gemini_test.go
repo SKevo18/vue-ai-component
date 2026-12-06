@@ -27,3 +27,13 @@ func TestGeminiModelLists(t *testing.T) {
 		t.Fatalf("order %v, want %v", order, want)
 	}
 }
+
+func TestVoiceFirstMatchesCase(t *testing.T) {
+	got := voiceFirst([]string{"Zorp", "Charon", "Blip"}, "charon")
+	if want := []string{"Charon", "Zorp", "Blip"}; !slices.Equal(got, want) {
+		t.Fatalf("voices %v, want %v", got, want)
+	}
+	if got := voiceFirst([]string{"Zorp"}, "glorp"); !slices.Equal(got, []string{"glorp", "Zorp"}) {
+		t.Fatalf("unknown voice %v", got)
+	}
+}

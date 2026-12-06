@@ -7,6 +7,7 @@ import (
 	"errors"
 	"math"
 	"net/http"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -259,8 +260,9 @@ func (h *Handler) siteModels(ctx context.Context, t *target, use string, raw boo
 	return list, nil
 }
 
-// voiceFirst is a new list of the voices with voice in front.
+// voiceFirst is a new list of the voices with voice in front, spelled as the list spells it.
 func voiceFirst(voices []string, voice string) []string {
+	voice = knownVoice(voices, voice)
 	out := make([]string, 0, len(voices)+1)
 	out = append(out, voice)
 	for _, v := range voices {
@@ -269,4 +271,17 @@ func voiceFirst(voices []string, voice string) []string {
 		}
 	}
 	return out
+}
+
+// knownVoice is the voice as the list spells it when it names the same one in another case, else as given.
+func knownVoice(voices []string, voice string) string {
+	if voice == "" || slices.Contains(voices, voice) {
+		return voice
+	}
+	for _, v := range voices {
+		if strings.EqualFold(v, voice) {
+			return v
+		}
+	}
+	return voice
 }

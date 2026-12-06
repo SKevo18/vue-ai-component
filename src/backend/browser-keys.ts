@@ -2,7 +2,7 @@ import { base64 } from "../core/attachments";
 import { toAiError } from "../core/sse";
 import { AiError } from "../core/types";
 import { audioType, GEMINI_VOICES, geminiImageBody, geminiInline, geminiKind, geminiOrder, geminiSpeechBody, openaiImage, openaiImageBody, openaiSpeechBody, openaiSpeechModels, playableAudio, type GeminiAnswer } from "../providers/media";
-import { openrouterAudioType, openrouterChatModels, openrouterImage, openrouterImageBody, openrouterImageModels, openrouterSpeechBody, openrouterSpeechModels, openrouterSpeechOptions, type OpenRouterModel } from "../providers/openrouter";
+import { knownVoice, openrouterAudioType, openrouterChatModels, openrouterImage, openrouterImageBody, openrouterImageModels, openrouterSpeechBody, openrouterSpeechModels, openrouterSpeechOptions, type OpenRouterModel } from "../providers/openrouter";
 import { clearedStatus, deepMerge, judge, KEY_SERVICES, nextStatus, SERVICE_INFO, settingsErrors, usableAt, usableKey, type KeyServiceId, type KeyStatus, type ServiceSettings, type ServiceUse, type Verdict } from "./services";
 import { hasKeyPools, type AiBackend, type AiConnection, type AiModel, type BrowserKey, type BrowserPool, type ChatTransport, type ImageRequest, type KeyPools, type MediaBackend, type MediaContent, type SpeechRequest } from "./types";
 
@@ -127,7 +127,11 @@ function withDefaults(models: AiModel[], settings: ServiceSettings, use: Service
   const voice = use === "speech" ? settings.speech?.voice : undefined;
   let out = models;
   if (chosen) out = [models.find((m) => m.id === chosen) ?? { id: chosen }, ...models.filter((m) => m.id !== chosen)];
-  if (voice) out = out.map((m) => ({ ...m, voices: [voice, ...(m.voices ?? []).filter((v) => v !== voice)] }));
+  if (voice)
+    out = out.map((m) => {
+      const own = knownVoice(m.voices ?? [], voice);
+      return { ...m, voices: [own, ...(m.voices ?? []).filter((v) => v !== own)] };
+    });
   return out;
 }
 

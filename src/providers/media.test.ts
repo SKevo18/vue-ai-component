@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { aspectRatio, geminiKind, geminiOrder, geminiSpeechBody, pcmToWav, playableAudio } from "./media";
+import { openrouterSpeechBody } from "./openrouter";
 
 describe("pcmToWav", () => {
   it("writes a mono 16-bit RIFF header with the rate and the sample length", () => {
@@ -47,6 +48,14 @@ describe("gemini model lists", () => {
   it("puts the newest stable Flash model first and previews last", () => {
     const chat = ids.filter((id) => geminiKind(id) === "chat").map((id) => ({ id }));
     expect(chat.toSorted(geminiOrder).map((m) => m.id)).toEqual(["gemini-9.10-flash", "gemini-9.9-flash", "gemini-9.2-pro", "gemini-flash-latest", "gemini-9.10-flash-preview"]);
+  });
+});
+
+describe("openrouterSpeechBody", () => {
+  it("sends a voice in the catalog's spelling when it differs only in case", () => {
+    const options = { voices: ["Zorp", "Charon"], formats: ["wav"], instructions: false };
+    expect(openrouterSpeechBody({ model: "otter/tts", text: "Blip.", voice: "charon" }, options)).toMatchObject({ voice: "Charon", response_format: "wav" });
+    expect(openrouterSpeechBody({ model: "otter/tts", text: "Blip.", voice: "glorp" }, options)).toMatchObject({ voice: "glorp" });
   });
 });
 

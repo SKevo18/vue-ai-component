@@ -5193,9 +5193,14 @@ function speechFormat(options, wanted) {
 	if (options.formats.includes("mp3")) return "mp3";
 	return options.formats.includes("wav") ? "wav" : "pcm";
 }
+/** the voice as the list spells it when it names the same one in another case, else as given */
+function knownVoice(voices, voice) {
+	if (!voice) return "";
+	return voices.find((v) => v === voice) ?? voices.find((v) => v.toLowerCase() === voice.toLowerCase()) ?? voice;
+}
 /** the body of `/audio/speech`. Instructions go only to models that take them. */
 function openrouterSpeechBody(request, options) {
-	const voice = request.voice || options.voices[0];
+	const voice = knownVoice(options.voices, request.voice) || options.voices[0];
 	const instructions = options.instructions ? request.instructions?.trim() : void 0;
 	return {
 		model: request.model,
@@ -5312,10 +5317,13 @@ function withDefaults(models, settings, use) {
 	const voice = use === "speech" ? settings.speech?.voice : void 0;
 	let out = models;
 	if (chosen) out = [models.find((m) => m.id === chosen) ?? { id: chosen }, ...models.filter((m) => m.id !== chosen)];
-	if (voice) out = out.map((m) => ({
-		...m,
-		voices: [voice, ...(m.voices ?? []).filter((v) => v !== voice)]
-	}));
+	if (voice) out = out.map((m) => {
+		const own = knownVoice(m.voices ?? [], voice);
+		return {
+			...m,
+			voices: [own, ...(m.voices ?? []).filter((v) => v !== own)]
+		};
+	});
 	return out;
 }
 /** throws the vendor error of a failed answer */
