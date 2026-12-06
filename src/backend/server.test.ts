@@ -10,7 +10,7 @@ const STATUS = {
     "openai-codex": { kind: "login", enabled: true, connected: true, email: "ollie@river.example" },
     "anthropic-claude-code": { kind: "login", enabled: true, connected: false },
     "google-antigravity": { kind: "login", enabled: false, connected: false },
-    "google-studio": { kind: "site", enabled: true, connected: true, uses: { chat: "gemini-otter" } },
+    "google-studio": { kind: "site", enabled: true, connected: true, uses: { chat: "gemini-otter" }, restricted: { chat: true, speech: true } },
     "openai-platform": { kind: "site", enabled: false, connected: false },
   },
 };
@@ -42,6 +42,13 @@ describe("server backend connections", () => {
       ["site:google-studio", "site", true, true],
     ]);
     expect(list[0]).toMatchObject({ account: "ollie@river.example", login: "device" });
+    expect(list.map((c) => [c.id, c.restricted])).toEqual([
+      ["openai-codex", undefined],
+      ["anthropic-claude-code", undefined],
+      ["google-antigravity", undefined],
+      ["site:openai-platform", undefined],
+      ["site:google-studio", { chat: true, speech: true }],
+    ]);
   });
 
   it("filters by kind and orders and renames by service id", async () => {

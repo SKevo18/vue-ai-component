@@ -1,5 +1,5 @@
 import type { Dialect, ImageContent } from "../core/types";
-import type { KeyServiceId, KeyStatus, ServiceSettings } from "./services";
+import type { KeyServiceId, KeyStatus, ServiceSettings, ServiceUse } from "./services";
 export type ConnectionKind = "key" | "subscription" | "site";
 export interface AiConnection {
     id: string;
@@ -21,6 +21,8 @@ export interface AiConnection {
         toolNamespace?: string;
         reasoning?: boolean;
     };
+    /** the uses whose model lists hold only the models an admin allows, so other ids are refused. Only site connections set it. */
+    restricted?: Partial<Record<ServiceUse, boolean>>;
 }
 export interface AiModel {
     id: string;

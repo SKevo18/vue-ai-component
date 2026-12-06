@@ -23,7 +23,8 @@ export interface Connections {
   refreshConnections(): Promise<void>;
   loadModels(id: string, refresh?: boolean): Promise<void>;
   select(id: string, model?: string): Promise<void>;
-  target(): Promise<Target>;
+  /** the chosen connection and model, or a usable connection and model the caller names. A model alone applies to the chosen connection. */
+  target(over?: { connection?: string; model?: string }): Promise<Target>;
 }
 
 interface Dependencies {
@@ -75,13 +76,14 @@ export function createConnections(state: AiState, backend: AiBackend, { t, init,
       await setPreferences({ connection: id });
       void loadModels(id);
     },
-    async target() {
+    async target(over = {}) {
       await init();
-      const c = connection.value;
-      if (!c) throw new AiError("auth", t("notConnected"));
-      if (!model.value) await loadModels(c.id);
-      if (!model.value) throw new AiError("bad_request", state.models[c.id]?.error || t("model.none"));
-      return { connection: c, model: model.value };
+      const c = over.connection ? (usableConnections(state.connections).find((x) => x.id === over.connection) ?? null) : connection.value;
+      if (!c) throw new AiError(over.connection ? "bad_request" : "auth", t("notConnected"));
+      const chosen = () => over.model || (c.id === connection.value?.id ? model.value : state.preferences.models[c.id] || state.models[c.id]?.items[0]?.id || "");
+      if (!chosen()) await loadModels(c.id);
+      if (!chosen()) throw new AiError("bad_request", state.models[c.id]?.error || t("model.none"));
+      return { connection: c, model: chosen() };
     },
   };
 }

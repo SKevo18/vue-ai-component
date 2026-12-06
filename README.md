@@ -223,6 +223,13 @@ ai.speechVoices; // of the chosen speech model
 const narration = await ai.synthesizeSpeech("Welcome to the lesson.", { voice: "marin", instructions: "calm and friendly" }); // { blob, mimeType, model, voice }
 ```
 
+A page can let the user pick the model of each task. `ai.state.connections` lists the connections, and the usable ones have `enabled` and `connected` set. `ai.loadModels(id)` fills `ai.state.models[id]` with a connection's chat models, and `ai.loadMediaModels(id)` fills `ai.state.imageModels[id]` and `ai.state.speechModels[id]` (speech models with their voices). Each list is `{ items, loading, error }`. A site connection has `restricted` set for the uses whose lists hold only the models its admin allows, so a typed model id outside the list is refused there. `ai.complete`, `ai.completeResult`, `ai.generateImage` and `ai.synthesizeSpeech` take `connection` and `model` to run on a usable connection other than the chosen one. A model alone runs on the chosen connection. Images and speech need a model with a named connection, and chat falls back to the connection's chosen or first model.
+
+```ts
+const outline = await ai.complete(system, prompt, { connection: "site:google-studio", model: "gemini-3.5-flash" });
+const cover = await ai.generateImage("A lighthouse at dusk", { connection: "openrouter", model: "otter/painter", size: "landscape" });
+```
+
 Assistant messages have a narrate button while a speech model is chosen. It reads the message aloud through the chosen speech model with its voice, the markdown as plain text without code blocks. Long messages go in chunks of up to 3000 characters, cut at paragraph or sentence ends, and the next chunk is made while the current one plays. A second click stops it.
 
 ## License

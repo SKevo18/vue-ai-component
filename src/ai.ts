@@ -15,7 +15,7 @@ import { conversationExport } from "./harness/export";
 import { createMedia, imageTool } from "./harness/media";
 import { createPersistence } from "./harness/persistence";
 import { createSkills } from "./harness/skills";
-import type { Ai, AiOptions, AiState, ChatError, ComposeOptions, Decision, GenerateImageOptions, SynthesizeSpeechOptions } from "./harness/types";
+import type { Ai, AiOptions, AiState, ChatError, CompleteOptions, ComposeOptions, Decision, GenerateImageOptions, SynthesizeSpeechOptions } from "./harness/types";
 import { createTranslator } from "./i18n";
 import { createMcpServers, failedServers, failuresKey } from "./mcp/servers";
 import { connectionChat } from "./providers";
@@ -35,7 +35,7 @@ export function useAi(): Ai {
 const TITLE_CHARS = 60;
 
 function titleOf(text: string): string {
-  const flat = text.replace(/\s+/g, " ").trim();
+  const flat = text.replaceAll(/\s+/g, " ").trim();
   return flat.length > TITLE_CHARS ? `${flat.slice(0, TITLE_CHARS - 3)}...` : flat;
 }
 
@@ -293,10 +293,11 @@ export function createAi(options: AiOptions): Ai & { install(app: App): void } {
     await setPreferences({ conversation: null });
   }
 
-  async function completeResult(system: string, user: string, opts: { signal?: AbortSignal; onDelta?: (text: string) => void } = {}) {
-    const target = await connections.target();
+  async function completeResult(system: string, user: string, opts: CompleteOptions = {}) {
+    const target = await connections.target({ connection: opts.connection, model: opts.model });
     const chat = connectionChat(target.connection, options.backend.transport(target.connection.id));
-    const res = await chat({ model: target.model, system, messages: [{ role: "user", content: user }], tools: [] }, opts.onDelta ? (text, kind) => kind === "text" && opts.onDelta!(text) : undefined, opts.signal);
+    const onDelta = opts.onDelta;
+    const res = await chat({ model: target.model, system, messages: [{ role: "user", content: user }], tools: [] }, onDelta ? (text, kind) => kind === "text" && onDelta(text) : undefined, opts.signal);
     return { text: res.text.trim(), truncated: res.truncated === true };
   }
 
@@ -459,7 +460,7 @@ export function createAi(options: AiOptions): Ai & { install(app: App): void } {
       if (schemeOf(uri) === "attachment") attachments.previewResource(uri);
       else options.openResource?.(uri);
     },
-    complete: async (system: string, user: string, opts?: { signal?: AbortSignal; onDelta?: (text: string) => void }) => (await completeResult(system, user, opts)).text,
+    complete: async (system: string, user: string, opts?: CompleteOptions) => (await completeResult(system, user, opts)).text,
     completeResult,
     files: attachments.files,
     async removeAllChats() {

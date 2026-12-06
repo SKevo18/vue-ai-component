@@ -1,6 +1,6 @@
 import "./styles/index.css";
 export { createAi, useAi, AI_KEY } from "./ai";
-export type { Ai, AiOptions, AiState, AttachedFile, ChatError, ComposeOptions, ContextItem, Decision, GeneratedImage, GenerateImageOptions, MediaChoice, ModelList, PendingApproval, PickerItem, ResourcePreview, Suggestion, SynthesizedSpeech, SynthesizeSpeechOptions } from "./ai";
+export type { Ai, AiOptions, AiState, AttachedFile, ChatError, CompleteOptions, ComposeOptions, ContextItem, Decision, GeneratedImage, GenerateImageOptions, MediaChoice, ModelList, PendingApproval, PickerItem, ResourcePreview, Suggestion, SynthesizedSpeech, SynthesizeSpeechOptions } from "./ai";
 export type { AiBackend, AiConnection, AiModel, BrowserKey, BrowserPool, ChatTransport, ChatTransportRequest, ConnectionKind, ImageBackground, ImageQuality, ImageRequest, KeyPools, LoginResult, LoginStart, MediaBackend, MediaContent, SpeechRequest } from "./backend/types";
 export { hasKeyPools } from "./backend/types";
 export type { ImageShape } from "./providers/media";

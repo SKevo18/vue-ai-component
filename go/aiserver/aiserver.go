@@ -35,6 +35,10 @@
 // Platform also speaks. PCM speech (Gemini, and OpenRouter models without mp3 or wav) is answered as WAV. OpenRouter chat
 // takes the Responses dialect and lists only models that call tools.
 //
+// A site entry of GET status carries "uses" with the settings' default models and voice, and "restricted" with
+// true for each use whose model routes answer the site's allowlist instead of the vendor's list. Unrestricted uses
+// are left out, and so is "restricted" when no use is restricted.
+//
 // A site request picks keys round robin among those usable for it and fails over to the next key when the vendor
 // refuses the key or does not answer. A 401 or 403 marks a key invalid. A 429 limits the requested model on that key
 // until the vendor's Retry-After or Google's RetryInfo delay, else for ten minutes, and other models keep using the
@@ -295,6 +299,15 @@ type serviceStatus struct {
 	ExpiresAt *time.Time `json:"expires_at,omitempty"`
 	KeyMatch  *bool      `json:"key_match,omitempty"`
 	Uses      *siteUses  `json:"uses,omitempty"`
+	// Restricted names the uses whose model routes answer the site's allowlist. Nil when none is restricted.
+	Restricted *siteRestricted `json:"restricted,omitempty"`
+}
+
+// siteRestricted marks the uses with an allowlist. Unrestricted uses are left out.
+type siteRestricted struct {
+	Chat   bool `json:"chat,omitempty"`
+	Image  bool `json:"image,omitempty"`
+	Speech bool `json:"speech,omitempty"`
 }
 
 // siteUses are the default models and voice of a key service's site settings.
@@ -348,6 +361,9 @@ func (h *Handler) statusOf(r *http.Request, user string) (map[string]any, error)
 		s.Connected = s.Enabled && slices.ContainsFunc(pool, func(k poolKey) bool { return k.enabled && k.status.State != stateInvalid })
 		set := d.settings(svc)
 		s.Uses = &siteUses{Chat: set.Chat.Model, Image: set.Image.Model, Speech: set.Speech.Model, Voice: set.Speech.Voice}
+		if r := (siteRestricted{Chat: set.Chat.allowlist() != nil, Image: set.Image.allowlist() != nil, Speech: set.Speech.allowlist() != nil}); r != (siteRestricted{}) {
+			s.Restricted = &r
+		}
 		out[svc] = s
 	}
 	return map[string]any{"services": out}, nil

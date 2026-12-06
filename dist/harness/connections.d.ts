@@ -15,7 +15,11 @@ export interface Connections {
     refreshConnections(): Promise<void>;
     loadModels(id: string, refresh?: boolean): Promise<void>;
     select(id: string, model?: string): Promise<void>;
-    target(): Promise<Target>;
+    /** the chosen connection and model, or a usable connection and model the caller names. A model alone applies to the chosen connection. */
+    target(over?: {
+        connection?: string;
+        model?: string;
+    }): Promise<Target>;
 }
 interface Dependencies {
     t: Translate;

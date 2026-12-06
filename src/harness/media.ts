@@ -133,14 +133,14 @@ export function createMedia(state: AiState, backend: AiBackend, deps: Dependenci
       if (c) await deps.setPreferences({ speechVoices: { ...state.preferences.speechVoices, [c.id]: chosen } });
     },
     async generateImage(prompt, options = {}) {
-      const { connection, model } = await images.target();
+      const { connection, model } = await choose(images, options, "media.noImages");
       if (!backend.generateImage) throw new AiError("bad_request", deps.t("media.noImages"));
       const size = IMAGE_SIZES[options.size ?? "square"];
       const request = { model, prompt, size, ...(options.quality && { quality: options.quality }), ...(options.background && { background: options.background }) };
       return { content: await backend.generateImage(connection.id, request, options.signal), model };
     },
     async synthesizeSpeech(text, options = {}) {
-      const { connection, model } = options.connection ? await exact(options.connection, options.model) : await speech.target();
+      const { connection, model } = await choose(speech, options, "media.noSpeech");
       if (!backend.synthesizeSpeech) throw new AiError("bad_request", deps.t("media.noSpeech"));
       const settings = connection.id === speech.connection.value?.id && model === speech.model.value;
       const chosen = options.voice || (settings ? voice.value : "");
@@ -150,12 +150,20 @@ export function createMedia(state: AiState, backend: AiBackend, deps: Dependenci
     },
   };
 
-  /** a connection and model the caller names, when the connection is usable */
-  async function exact(id: string, model: string | undefined): Promise<{ connection: AiConnection; model: string }> {
+  /**
+   * the connection and model of a request. A named connection must be usable and needs a model. A model alone applies to
+   * the chosen connection of the kind.
+   */
+  async function choose(selection: MediaSelection, options: { connection?: string; model?: string }, missing: string): Promise<{ connection: AiConnection; model: string }> {
+    if (!options.connection && !options.model) return selection.target();
     await deps.init();
-    const connection = state.connections.find((c) => c.id === id && c.enabled && c.connected);
-    if (!connection || !model) throw new AiError("bad_request", deps.t("media.noSpeech"));
-    return { connection, model };
+    if (!options.connection) {
+      const current = selection.connection.value ?? (await selection.target()).connection;
+      return { connection: current, model: options.model ?? "" };
+    }
+    const connection = state.connections.find((c) => c.id === options.connection && c.enabled && c.connected);
+    if (!connection || !options.model) throw new AiError("bad_request", deps.t(missing));
+    return { connection, model: options.model };
   }
 }
 

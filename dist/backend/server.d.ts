@@ -27,6 +27,8 @@ export interface ServerSiteStatus {
         speech?: string;
         voice?: string;
     };
+    /** the uses whose model lists hold only the admin's allowlist */
+    restricted?: Partial<Record<ServiceUse, boolean>>;
 }
 export type ServerServiceStatus = ServerLoginStatus | ServerSiteStatus;
 type Overrides = Partial<Omit<AiConnection, "id" | "kind" | "connected" | "enabled">> & {

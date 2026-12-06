@@ -25,6 +25,8 @@ export interface ServerSiteStatus {
   connected: boolean;
   /** the site's default models and voice */
   uses?: { chat?: string; image?: string; speech?: string; voice?: string };
+  /** the uses whose model lists hold only the admin's allowlist */
+  restricted?: Partial<Record<ServiceUse, boolean>>;
 }
 
 export type ServerServiceStatus = ServerLoginStatus | ServerSiteStatus;
@@ -197,7 +199,7 @@ function serverConnection(service: ServiceId, st: ServerServiceStatus, override:
   const info = SERVICE_INFO[service];
   const { hint: _override, ...over } = override;
   if (st.kind === "site") {
-    return { name: info.name, dialect: info.dialect, docsUrl: info.docsUrl, ...over, id: SITE_PREFIX + service, kind: "site", connected: st.connected, enabled: st.enabled };
+    return { name: info.name, dialect: info.dialect, docsUrl: info.docsUrl, ...over, id: SITE_PREFIX + service, kind: "site", connected: st.connected, enabled: st.enabled, ...(st.restricted && { restricted: { ...st.restricted } }) };
   }
   const { hint: _hint, ...defaults } = LOGIN_DEFAULTS[service as LoginServiceId] ?? {};
   const here = st.connected && st.key_match !== false;

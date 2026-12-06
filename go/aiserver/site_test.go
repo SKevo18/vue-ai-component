@@ -707,3 +707,13 @@ func envID(secret string) string {
 	sum := sha256.Sum256([]byte(secret))
 	return "env-" + hex.EncodeToString(sum[:4])
 }
+
+func TestSiteStatusRestricted(t *testing.T) {
+	e := newSiteEnv(t, keysDoc(aiserver.OpenAIPlatform, "sk-otter-1"), nil)
+	if rec := e.call("alice", http.MethodGet, "/status", ""); rec.Code != http.StatusOK || strings.Contains(rec.Body.String(), "restricted") {
+		t.Fatalf("status without allowlists: %d %s", rec.Code, rec.Body.String())
+	}
+	e.expect(e.call("admin", http.MethodPut, "/admin/site", `{"services":{"openai-platform":{"settings":{"chat":{"model":"gpt-otter"},"image":{"body":{"moderation":"low"}},"speech":{"models":["tts-otter"],"voice":"cedar"}}}}}`), http.StatusOK, "", "settings")
+	e.expect(e.call("alice", http.MethodGet, "/status", ""), http.StatusOK,
+		`"openai-platform":{"kind":"site","enabled":true,"connected":true,"uses":{"chat":"gpt-otter","voice":"cedar"},"restricted":{"chat":true,"speech":true}}`, "restricted uses")
+}

@@ -98,11 +98,23 @@ export interface MediaChoice {
     model: string;
 }
 export interface GenerateImageOptions {
+    /** a usable connection to draw with instead of the one chosen in the settings. It needs `model` too. A model alone applies to the chosen connection. */
+    connection?: string;
+    model?: string;
     /** square is 1024x1024, landscape 1536x1024, portrait 1024x1536 */
     size?: ImageShape;
     background?: "opaque" | "transparent";
     quality?: ImageQuality;
     signal?: AbortSignal;
+}
+export interface CompleteOptions {
+    /** a usable connection to run on instead of the chosen one, with `model` or its chosen or first model */
+    connection?: string;
+    /** the model to run, on the named connection or else on the chosen one */
+    model?: string;
+    signal?: AbortSignal;
+    /** each piece of the answer's text as it streams */
+    onDelta?: (text: string) => void;
 }
 export interface GeneratedImage {
     blob: Blob;
@@ -110,7 +122,7 @@ export interface GeneratedImage {
     model: string;
 }
 export interface SynthesizeSpeechOptions {
-    /** a usable connection to speak with instead of the one chosen in the settings. It needs `model` too. */
+    /** a usable connection to speak with instead of the one chosen in the settings. It needs `model` too. A model alone applies to the chosen connection. */
     connection?: string;
     model?: string;
     /** default the voice chosen in the settings for the chosen model, else the model's first */
@@ -226,14 +238,8 @@ export interface Ai {
     openResource(uri: string): void;
     previewResource(uri: string): void;
     closePreview(): void;
-    complete(system: string, user: string, options?: {
-        signal?: AbortSignal;
-        onDelta?: (text: string) => void;
-    }): Promise<string>;
-    completeResult(system: string, user: string, options?: {
-        signal?: AbortSignal;
-        onDelta?: (text: string) => void;
-    }): Promise<{
+    complete(system: string, user: string, options?: CompleteOptions): Promise<string>;
+    completeResult(system: string, user: string, options?: CompleteOptions): Promise<{
         text: string;
         truncated: boolean;
     }>;

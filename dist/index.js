@@ -1935,15 +1935,16 @@ function createConnections(state, backend, { t, init, setPreferences }) {
 			await setPreferences({ connection: id });
 			loadModels(id);
 		},
-		async target() {
+		async target(over = {}) {
 			await init();
-			const c = connection.value;
-			if (!c) throw new AiError("auth", t("notConnected"));
-			if (!model.value) await loadModels(c.id);
-			if (!model.value) throw new AiError("bad_request", state.models[c.id]?.error || t("model.none"));
+			const c = over.connection ? usableConnections(state.connections).find((x) => x.id === over.connection) ?? null : connection.value;
+			if (!c) throw new AiError(over.connection ? "bad_request" : "auth", t("notConnected"));
+			const chosen = () => over.model || (c.id === connection.value?.id ? model.value : state.preferences.models[c.id] || state.models[c.id]?.items[0]?.id || "");
+			if (!chosen()) await loadModels(c.id);
+			if (!chosen()) throw new AiError("bad_request", state.models[c.id]?.error || t("model.none"));
 			return {
 				connection: c,
-				model: model.value
+				model: chosen()
 			};
 		}
 	};
@@ -2338,7 +2339,7 @@ function createMedia(state, backend, deps) {
 			} });
 		},
 		async generateImage(prompt, options = {}) {
-			const { connection, model } = await images.target();
+			const { connection, model } = await choose(images, options, "media.noImages");
 			if (!backend.generateImage) throw new AiError("bad_request", deps.t("media.noImages"));
 			const request = {
 				model,
@@ -2353,7 +2354,7 @@ function createMedia(state, backend, deps) {
 			};
 		},
 		async synthesizeSpeech(text, options = {}) {
-			const { connection, model } = options.connection ? await exact(options.connection, options.model) : await speech.target();
+			const { connection, model } = await choose(speech, options, "media.noSpeech");
 			if (!backend.synthesizeSpeech) throw new AiError("bad_request", deps.t("media.noSpeech"));
 			const settings = connection.id === speech.connection.value?.id && model === speech.model.value;
 			const chosen = options.voice || (settings ? voice.value : "");
@@ -2370,14 +2371,22 @@ function createMedia(state, backend, deps) {
 			};
 		}
 	};
-	/** a connection and model the caller names, when the connection is usable */
-	async function exact(id, model) {
+	/**
+	* the connection and model of a request. A named connection must be usable and needs a model. A model alone applies to
+	* the chosen connection of the kind.
+	*/
+	async function choose(selection, options, missing) {
+		if (!options.connection && !options.model) return selection.target();
 		await deps.init();
-		const connection = state.connections.find((c) => c.id === id && c.enabled && c.connected);
-		if (!connection || !model) throw new AiError("bad_request", deps.t("media.noSpeech"));
+		if (!options.connection) return {
+			connection: selection.connection.value ?? (await selection.target()).connection,
+			model: options.model ?? ""
+		};
+		const connection = state.connections.find((c) => c.id === options.connection && c.enabled && c.connected);
+		if (!connection || !options.model) throw new AiError("bad_request", deps.t(missing));
 		return {
 			connection,
-			model
+			model: options.model
 		};
 	}
 }
@@ -4353,7 +4362,7 @@ function useAi() {
 }
 var TITLE_CHARS = 60;
 function titleOf(text) {
-	const flat = text.replace(/\s+/g, " ").trim();
+	const flat = text.replaceAll(/\s+/g, " ").trim();
 	return flat.length > TITLE_CHARS ? `${flat.slice(0, 57)}...` : flat;
 }
 function createAi(options) {
@@ -4648,8 +4657,13 @@ function createAi(options) {
 		await setPreferences({ conversation: null });
 	}
 	async function completeResult(system, user, opts = {}) {
-		const target = await connections.target();
-		const res = await connectionChat(target.connection, options.backend.transport(target.connection.id))({
+		const target = await connections.target({
+			connection: opts.connection,
+			model: opts.model
+		});
+		const chat = connectionChat(target.connection, options.backend.transport(target.connection.id));
+		const onDelta = opts.onDelta;
+		const res = await chat({
 			model: target.model,
 			system,
 			messages: [{
@@ -4657,7 +4671,7 @@ function createAi(options) {
 				content: user
 			}],
 			tools: []
-		}, opts.onDelta ? (text, kind) => kind === "text" && opts.onDelta(text) : void 0, opts.signal);
+		}, onDelta ? (text, kind) => kind === "text" && onDelta(text) : void 0, opts.signal);
 		return {
 			text: res.text.trim(),
 			truncated: res.truncated === true
@@ -5951,7 +5965,8 @@ function serverConnection(service, st, override = {}) {
 		id: SITE_PREFIX + service,
 		kind: "site",
 		connected: st.connected,
-		enabled: st.enabled
+		enabled: st.enabled,
+		...st.restricted && { restricted: { ...st.restricted } }
 	};
 	const { hint: _hint, ...defaults } = LOGIN_DEFAULTS[service] ?? {};
 	const here = st.connected && st.key_match !== false;
