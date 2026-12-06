@@ -232,7 +232,7 @@ func TestSiteVendors(t *testing.T) {
 
 	e.expect(e.call("alice", http.MethodGet, "/status", ""), http.StatusOK, `"openai-platform":{"kind":"site","enabled":true,"connected":true,"uses":{}}`, "site status")
 	e.expect(e.call("alice", http.MethodGet, "/anthropic-claude-platform/models", ""), http.StatusOK, `{"models":[{"id":"claude-new","name":"Claude New"},{"id":"claude-old","name":"Claude Old"}]}`, "anthropic models")
-	e.expect(e.call("alice", http.MethodGet, "/google-studio/models", ""), http.StatusOK, `{"models":[{"id":"gemini-3-pro","name":"Gemini 3 Pro"},{"id":"gemini-2.5-flash","name":"Gemini 2.5 Flash"}]}`, "gemini models")
+	e.expect(e.call("alice", http.MethodGet, "/google-studio/models", ""), http.StatusOK, `{"models":[{"id":"gemini-2.5-flash","name":"Gemini 2.5 Flash"},{"id":"gemini-3-pro","name":"Gemini 3 Pro"}]}`, "gemini models")
 
 	rec := e.call("alice", http.MethodPost, "/openai-platform/chat", `{"model":"gpt-5","input":"hi","stream":true}`)
 	e.expect(rec, http.StatusOK, `data: {"delta":"foo"}`, "openai chat")

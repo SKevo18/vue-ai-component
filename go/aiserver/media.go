@@ -382,13 +382,69 @@ func openaiSpeechVoices(model string) []string {
 	return openaiVoices
 }
 
-// geminiKind tells the generateContent models apart by their ids.
+// geminiOther marks generateContent models that are neither chat, image nor speech models.
+var geminiOther = regexp.MustCompile(`transcribe|robotics|computer-use|embedding|native-audio|-live|aqa`)
+
+// geminiKind tells the generateContent models apart by their ids. It answers "" for models the package has no use
+// for, such as music or agent models.
 func geminiKind(id string) string {
 	switch {
 	case strings.Contains(id, "tts"):
 		return "speech"
-	case strings.Contains(id, "image"):
+	case strings.Contains(id, "image") || strings.Contains(id, "nano-banana"):
 		return "image"
+	case !strings.HasPrefix(id, "gemini-") || geminiOther.MatchString(id):
+		return ""
 	}
 	return "chat"
+}
+
+// geminiStableFlash matches the stable Flash models, the default chat choice.
+var geminiStableFlash = regexp.MustCompile(`^gemini-\d+(\.\d+)*-flash$`)
+
+// geminiRank puts stable Flash models first and previews and aliases last.
+func geminiRank(id string) int {
+	switch {
+	case geminiStableFlash.MatchString(id):
+		return 0
+	case strings.Contains(id, "preview") || strings.Contains(id, "latest") || strings.Contains(id, "exp"):
+		return 2
+	}
+	return 1
+}
+
+// geminiOrder sorts models by rank, then by id with the newest version first, comparing numbers by value.
+func geminiOrder(a, b modelInfo) int {
+	if r := cmp.Compare(geminiRank(a.ID), geminiRank(b.ID)); r != 0 {
+		return r
+	}
+	return naturalCompare(b.ID, a.ID)
+}
+
+// naturalCompare compares strings with runs of digits compared as numbers, so 3.10 sorts after 3.9.
+func naturalCompare(a, b string) int {
+	for a != "" && b != "" {
+		da, db := digitRun(a), digitRun(b)
+		if da > 0 && db > 0 {
+			na, nb := strings.TrimLeft(a[:da], "0"), strings.TrimLeft(b[:db], "0")
+			if r := cmp.Or(cmp.Compare(len(na), len(nb)), strings.Compare(na, nb)); r != 0 {
+				return r
+			}
+			a, b = a[da:], b[db:]
+			continue
+		}
+		if r := cmp.Compare(a[0], b[0]); r != 0 {
+			return r
+		}
+		a, b = a[1:], b[1:]
+	}
+	return cmp.Compare(len(a), len(b))
+}
+
+func digitRun(s string) int {
+	n := 0
+	for n < len(s) && s[n] >= '0' && s[n] <= '9' {
+		n++
+	}
+	return n
 }

@@ -2023,11 +2023,21 @@ function aspectRatio(size) {
 	}
 	return best;
 }
-/** the generateContent models of a kind, told apart by their ids */
+/** the generateContent models of a kind, told apart by their ids. "" marks models the package has no use for. */
 function geminiKind(id) {
 	if (/tts/.test(id)) return "speech";
-	if (/image/.test(id)) return "image";
+	if (/image|nano-banana/.test(id)) return "image";
+	if (!id.startsWith("gemini-") || /transcribe|robotics|computer-use|embedding|native-audio|-live|aqa/.test(id)) return "";
 	return "chat";
+}
+/** stable Flash models first and previews and aliases last */
+function geminiRank(id) {
+	if (/^gemini-\d+(\.\d+)*-flash$/.test(id)) return 0;
+	return /preview|latest|exp/.test(id) ? 2 : 1;
+}
+/** orders a kind's models by rank, then by id with the newest version first */
+function geminiOrder(a, b) {
+	return geminiRank(a.id) - geminiRank(b.id) || b.id.localeCompare(a.id, "en", { numeric: true });
 }
 function openaiImageBody(request) {
 	const { model, prompt, size, quality, background } = request;
@@ -5141,11 +5151,11 @@ function parseModels(s, use, answer) {
 		id: m.id,
 		name: m.display_name
 	}));
-	return (answer.models ?? []).filter((m) => m.supportedGenerationMethods?.includes("generateContent") && /gemini/.test(m.name)).map((m) => ({
+	return (answer.models ?? []).filter((m) => m.supportedGenerationMethods?.includes("generateContent")).map((m) => ({
 		id: m.name.replace(/^models\//, ""),
 		name: m.displayName,
 		...use === "speech" && { voices: GEMINI_VOICES }
-	})).filter((m) => geminiKind(m.id) === use).toSorted((a, b) => b.id.localeCompare(a.id));
+	})).filter((m) => geminiKind(m.id) === use).toSorted(geminiOrder);
 }
 /** the list with the settings' default model first, and for speech the default voice first */
 function withDefaults(models, settings, use) {

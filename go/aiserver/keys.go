@@ -220,7 +220,7 @@ func geminiCatalog(ctx context.Context, h *Handler, c *Credential, kind string) 
 		}
 		list = append(list, modelInfo{ID: id, Name: cmp.Or(m.DisplayName, id)})
 	}
-	sort.SliceStable(list, func(i, j int) bool { return list[i].ID > list[j].ID })
+	slices.SortStableFunc(list, geminiOrder)
 	return list, nil
 }
 

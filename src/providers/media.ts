@@ -24,11 +24,23 @@ export function aspectRatio(size: string): string | undefined {
   return best;
 }
 
-/** the generateContent models of a kind, told apart by their ids */
-export function geminiKind(id: string): "chat" | "image" | "speech" {
+/** the generateContent models of a kind, told apart by their ids. "" marks models the package has no use for. */
+export function geminiKind(id: string): "chat" | "image" | "speech" | "" {
   if (/tts/.test(id)) return "speech";
-  if (/image/.test(id)) return "image";
+  if (/image|nano-banana/.test(id)) return "image";
+  if (!id.startsWith("gemini-") || /transcribe|robotics|computer-use|embedding|native-audio|-live|aqa/.test(id)) return "";
   return "chat";
+}
+
+/** stable Flash models first and previews and aliases last */
+function geminiRank(id: string): number {
+  if (/^gemini-\d+(\.\d+)*-flash$/.test(id)) return 0;
+  return /preview|latest|exp/.test(id) ? 2 : 1;
+}
+
+/** orders a kind's models by rank, then by id with the newest version first */
+export function geminiOrder(a: { id: string }, b: { id: string }): number {
+  return geminiRank(a.id) - geminiRank(b.id) || b.id.localeCompare(a.id, "en", { numeric: true });
 }
 
 export function openaiImageBody(request: ImageRequest): Record<string, unknown> {

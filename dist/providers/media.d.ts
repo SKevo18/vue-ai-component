@@ -4,8 +4,14 @@ export type ImageShape = "square" | "landscape" | "portrait";
 export declare const IMAGE_SIZES: Record<ImageShape, string>;
 /** the Gemini aspect ratio nearest to a `WxH` size, undefined for `auto` or a malformed size */
 export declare function aspectRatio(size: string): string | undefined;
-/** the generateContent models of a kind, told apart by their ids */
-export declare function geminiKind(id: string): "chat" | "image" | "speech";
+/** the generateContent models of a kind, told apart by their ids. "" marks models the package has no use for. */
+export declare function geminiKind(id: string): "chat" | "image" | "speech" | "";
+/** orders a kind's models by rank, then by id with the newest version first */
+export declare function geminiOrder(a: {
+    id: string;
+}, b: {
+    id: string;
+}): number;
 export declare function openaiImageBody(request: ImageRequest): Record<string, unknown>;
 /** the first image of an Images API answer, `{data: [{b64_json}], output_format}` */
 export declare function openaiImage(answer: {

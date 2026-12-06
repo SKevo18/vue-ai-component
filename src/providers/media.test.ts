@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { aspectRatio, geminiSpeechBody, pcmToWav, playableAudio } from "./media";
+import { aspectRatio, geminiKind, geminiOrder, geminiSpeechBody, pcmToWav, playableAudio } from "./media";
 
 describe("pcmToWav", () => {
   it("writes a mono 16-bit RIFF header with the rate and the sample length", () => {
@@ -34,6 +34,19 @@ describe("pcmToWav", () => {
 describe("aspectRatio", () => {
   it("picks the nearest Gemini ratio", () => {
     expect([aspectRatio("1024x1024"), aspectRatio("1536x1024"), aspectRatio("1024x1536"), aspectRatio("1920x1080"), aspectRatio("auto")]).toEqual(["1:1", "3:2", "2:3", "16:9", undefined]);
+  });
+});
+
+describe("gemini model lists", () => {
+  const ids = ["nano-banana-zorp-preview", "lyria-9", "gemma-9-it", "gemini-flash-latest", "gemini-9.1-transcribe", "gemini-9.2-pro", "gemini-9.10-flash", "gemini-9.9-flash", "gemini-9.10-flash-preview", "gemini-9.1-flash-image", "gemini-9.1-flash-tts"];
+
+  it("offers each model for one use at most", () => {
+    expect(ids.map(geminiKind)).toEqual(["image", "", "", "chat", "", "chat", "chat", "chat", "chat", "image", "speech"]);
+  });
+
+  it("puts the newest stable Flash model first and previews last", () => {
+    const chat = ids.filter((id) => geminiKind(id) === "chat").map((id) => ({ id }));
+    expect(chat.toSorted(geminiOrder).map((m) => m.id)).toEqual(["gemini-9.10-flash", "gemini-9.9-flash", "gemini-9.2-pro", "gemini-flash-latest", "gemini-9.10-flash-preview"]);
   });
 });
 

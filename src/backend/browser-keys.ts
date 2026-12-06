@@ -1,7 +1,7 @@
 import { base64 } from "../core/attachments";
 import { toAiError } from "../core/sse";
 import { AiError } from "../core/types";
-import { audioType, GEMINI_VOICES, geminiImageBody, geminiInline, geminiKind, geminiSpeechBody, openaiImage, openaiImageBody, openaiSpeechBody, openaiSpeechModels, playableAudio, type GeminiAnswer } from "../providers/media";
+import { audioType, GEMINI_VOICES, geminiImageBody, geminiInline, geminiKind, geminiOrder, geminiSpeechBody, openaiImage, openaiImageBody, openaiSpeechBody, openaiSpeechModels, playableAudio, type GeminiAnswer } from "../providers/media";
 import { deepMerge, judge, KEY_SERVICES, nextStatus, SERVICE_INFO, settingsErrors, usableAt, usableKey, type KeyServiceId, type KeyStatus, type ServiceSettings, type ServiceUse, type Verdict } from "./services";
 import { hasKeyPools, type AiBackend, type AiConnection, type AiModel, type BrowserKey, type BrowserPool, type ChatTransport, type ImageRequest, type KeyPools, type MediaBackend, type MediaContent, type SpeechRequest } from "./types";
 
@@ -87,10 +87,10 @@ function parseModels(s: KeyServiceId, use: ServiceUse, answer: VendorModels): Ai
   }
   if (s === "anthropic-claude-platform") return (answer.data ?? []).map((m) => ({ id: m.id, name: m.display_name }));
   return (answer.models ?? [])
-    .filter((m) => m.supportedGenerationMethods?.includes("generateContent") && /gemini/.test(m.name))
+    .filter((m) => m.supportedGenerationMethods?.includes("generateContent"))
     .map((m) => ({ id: m.name.replace(/^models\//, ""), name: m.displayName, ...(use === "speech" && { voices: GEMINI_VOICES }) }))
     .filter((m) => geminiKind(m.id) === use)
-    .toSorted((a, b) => b.id.localeCompare(a.id));
+    .toSorted(geminiOrder);
 }
 
 /** the list with the settings' default model first, and for speech the default voice first */
