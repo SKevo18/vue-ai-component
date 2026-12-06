@@ -766,12 +766,15 @@ var AiError = class extends Error {
 	kind;
 	status;
 	code;
-	constructor(kind, message, status, code) {
+	/** when a rate limit ends, in epoch milliseconds, when the answer said */
+	retryAt;
+	constructor(kind, message, status, code, retryAt) {
 		super(message);
 		this.name = "AiError";
 		this.kind = kind;
 		this.status = status;
 		this.code = code;
+		if (retryAt !== void 0) this.retryAt = retryAt;
 	}
 };
 function errorText(e) {
@@ -2868,6 +2871,7 @@ var en = {
 		invalid: "Invalid",
 		limited: "Limited, usable again {time}",
 		limitEnded: "Limit ended",
+		modelLimited: "usable again {time}",
 		env: "Set on the server in {name}. It cannot be removed here.",
 		pending: "Not saved yet",
 		check: "Check keys",
@@ -2926,6 +2930,7 @@ var en = {
 		storage: "Chats could not be stored: {message}",
 		rejectedKey: "The key was rejected: {message}",
 		playback: "Reading aloud failed: {message}",
+		playbackRetry: "Reading aloud failed: {message} Try again {time}.",
 		auth: "Access denied",
 		rate_limit: "Too many requests",
 		network: "Connection failed",
@@ -3116,6 +3121,7 @@ var sk = {
 		invalid: "Neplatný",
 		limited: "Obmedzený, znova použiteľný {time}",
 		limitEnded: "Obmedzenie skončilo",
+		modelLimited: "znova použiteľný {time}",
 		env: "Nastavený na serveri v premennej {name}. Tu sa nedá odstrániť.",
 		pending: "Zatiaľ neuložený",
 		check: "Overiť kľúče",
@@ -3174,6 +3180,7 @@ var sk = {
 		storage: "Chaty sa nepodarilo uložiť: {message}",
 		rejectedKey: "Kľúč bol odmietnutý: {message}",
 		playback: "Čítanie nahlas zlyhalo: {message}",
+		playbackRetry: "Čítanie nahlas zlyhalo: {message} Skúste to znova {time}.",
 		auth: "Prístup zamietnutý",
 		rate_limit: "Príliš veľa požiadaviek",
 		network: "Spojenie zlyhalo",
@@ -3282,7 +3289,15 @@ async function send(request, signal) {
 		throw new AiError("network", e?.message || "network error");
 	}
 	if (res.ok) return res;
-	throw toAiError(res.status, await res.text().catch(() => ""));
+	throw toAiError(res.status, await res.text().catch(() => ""), res.headers);
+}
+/** the end of a limit from a Retry-After header in seconds or as an HTTP date, in epoch milliseconds */
+function retryAfter(headers, now = Date.now()) {
+	const value = headers?.get("retry-after")?.trim();
+	if (!value) return void 0;
+	if (/^\d+(\.\d+)?$/.test(value)) return now + Number(value) * 1e3;
+	const date = Date.parse(value);
+	return Number.isNaN(date) ? void 0 : date;
 }
 var AUTH_CODES$1 = {
 	not_connected: true,
@@ -3291,7 +3306,7 @@ var AUTH_CODES$1 = {
 	unauthorized: true,
 	invalid_api_key: true
 };
-function toAiError(status, body) {
+function toAiError(status, body, headers) {
 	let message = "";
 	let code;
 	try {
@@ -3307,7 +3322,7 @@ function toAiError(status, body) {
 	}
 	message = message || `HTTP ${status}`;
 	if (status === 401 || status === 403 || code && AUTH_CODES$1[code]) return new AiError("auth", message, status, code);
-	if (status === 429) return new AiError("rate_limit", message, status, code);
+	if (status === 429) return new AiError("rate_limit", message, status, code, retryAfter(headers));
 	if (status === 400 && /api key|unauthenticated|credential/i.test(message)) return new AiError("auth", message, status, code);
 	if (status >= 500) return new AiError("server", message, status, code);
 	if (status >= 400) return new AiError("bad_request", message, status, code);
@@ -4954,10 +4969,22 @@ function settingsErrors(value) {
 	if (new TextEncoder().encode(JSON.stringify(value)).length > 65536) errors[""] = "size";
 	return errors;
 }
-/** whether a request may use the key now. Disabled, invalid and still limited keys are skipped. */
-function usableKey(key, now) {
+var holds = (until, now) => !!until && Date.parse(until) > now;
+/**
+* whether a request for `model` may use the key now. Disabled and invalid keys are skipped, and so are keys still
+* limited as a whole or for the model. Without a model, as for model lists, model limits do not count.
+*/
+function usableKey(key, now, model) {
 	if (!key.enabled || key.status.state === "invalid") return false;
-	return !(key.status.state === "limited" && key.status.until && Date.parse(key.status.until) > now);
+	if (key.status.state === "limited" && holds(key.status.until, now)) return false;
+	return !(model && holds(key.status.models?.[model]?.until, now));
+}
+/** when the key is usable for `model` again, or 0 when it is usable now or never will be */
+function usableAt(key, now, model) {
+	if (!key.enabled || key.status.state === "invalid") return 0;
+	const whole = key.status.state === "limited" && holds(key.status.until, now) ? Date.parse(key.status.until ?? "") : 0;
+	const limit = model ? key.status.models?.[model]?.until : void 0;
+	return Math.max(whole, holds(limit, now) ? Date.parse(limit ?? "") : 0);
 }
 var LIMIT_MS = 6e5;
 var INVALID_400 = /API_KEY_INVALID|API key not valid|API key expired/i;
@@ -4985,47 +5012,88 @@ function vendorError(body) {
 		reason: typeof error.message === "string" ? error.message.slice(0, 300) : void 0
 	};
 }
-/** the end of a 429 limit from Retry-After in seconds or as an HTTP date, else ten minutes */
-function limitUntil(headers, now) {
-	const value = headers.get("retry-after")?.trim();
-	if (value) {
-		if (/^\d+$/.test(value)) return now + Number(value) * 1e3;
-		const date = Date.parse(value);
-		if (!Number.isNaN(date)) return date;
+/** the wait of a Google `RetryInfo` detail in milliseconds, for example `"41s"` or `"1.5s"` */
+function retryDelay(body) {
+	let parsed;
+	try {
+		parsed = JSON.parse(body);
+	} catch {
+		return;
 	}
-	return now + LIMIT_MS;
+	const error = isObject$1(parsed) ? parsed.error : void 0;
+	const details = isObject$1(error) && Array.isArray(error.details) ? error.details : [];
+	for (const d of details) {
+		if (!isObject$1(d) || typeof d["@type"] !== "string" || !d["@type"].endsWith("google.rpc.RetryInfo") || typeof d.retryDelay !== "string") continue;
+		const seconds = /^(\d+(?:\.\d+)?)s$/.exec(d.retryDelay.trim());
+		if (seconds) return Number(seconds[1]) * 1e3;
+	}
 }
-/** applies the key health table to a vendor answer. `body` is read only for answers that need it. */
-function judge(status, headers, body, now) {
-	const at = new Date(now).toISOString();
-	if (status >= 200 && status < 300) return {
-		kind: "ok",
-		status: {
-			state: "ok",
-			at
-		}
-	};
+/**
+* applies the key health table to a vendor answer for a request of `model`. A 429 limits the model when the request
+* named one, and the whole key without a model or for OpenAI `insufficient_quota`. The limit ends at Retry-After, else
+* at Google's RetryInfo delay, else after ten minutes.
+*/
+function judge(status, headers, body, now, model) {
+	if (status >= 200 && status < 300) return { kind: "ok" };
 	const error = vendorError(body);
-	const quota = error.code === "insufficient_quota";
 	if (status === 401 || status === 402 || status === 403 || status === 400 && INVALID_400.test(body)) return {
 		kind: "invalid",
-		status: {
-			state: "invalid",
-			...error,
-			at
-		}
+		...error
 	};
-	if (status === 429 || quota) return {
-		kind: "limited",
-		status: {
-			state: "limited",
+	const quota = error.code === "insufficient_quota";
+	if (status === 429 || quota) {
+		const delay = retryDelay(body);
+		return {
+			kind: "limited",
+			until: retryAfter(headers, now) ?? (delay === void 0 ? now + LIMIT_MS : now + delay),
 			...error,
-			at,
-			until: new Date(limitUntil(headers, now)).toISOString()
-		}
-	};
+			...model && !quota && { model }
+		};
+	}
 	if (status >= 500) return { kind: "next" };
 	return { kind: "answer" };
+}
+/** the key's status after a verdict on a request for `model`. Ended model limits are dropped. */
+function nextStatus(status, verdict, model, now) {
+	if (verdict.kind === "next" || verdict.kind === "answer") return status;
+	const at = new Date(now).toISOString();
+	const models = Object.fromEntries(Object.entries(status.models ?? {}).filter(([id, limit]) => holds(limit.until, now) && !(verdict.kind === "ok" && id === model)));
+	const kept = Object.keys(models).length ? { models } : {};
+	if (verdict.kind === "ok") return {
+		state: "ok",
+		at,
+		...kept
+	};
+	const detail = {
+		...verdict.code && { code: verdict.code },
+		...verdict.reason && { reason: verdict.reason }
+	};
+	if (verdict.kind === "invalid") return {
+		state: "invalid",
+		...detail,
+		at,
+		...kept
+	};
+	const until = new Date(verdict.until).toISOString();
+	if (!verdict.model) return {
+		state: "limited",
+		...detail,
+		at,
+		until,
+		...kept
+	};
+	const { models: _old, ...rest } = status;
+	return {
+		...rest,
+		models: {
+			...models,
+			[verdict.model]: {
+				until,
+				...detail,
+				at
+			}
+		}
+	};
 }
 // src/backend/browser-keys.ts
 var ORIGINS = {
@@ -5094,7 +5162,7 @@ function withDefaults(models, settings, use) {
 /** throws the vendor error of a failed answer */
 async function ok(res) {
 	if (res.ok) return res;
-	throw toAiError(res.status, await res.text().catch(() => ""));
+	throw toAiError(res.status, await res.text().catch(() => ""), res.headers);
 }
 var emptyPool = () => ({
 	keys: [],
@@ -5131,7 +5199,7 @@ function parseStored(raw) {
 				label: typeof k.label === "string" ? k.label : "",
 				key: k.key,
 				enabled: k.enabled !== false,
-				status: k.status?.state ? k.status : { state: "" }
+				status: k.status && typeof k.status === "object" && typeof k.status.state === "string" ? k.status : { state: "" }
 			})),
 			settings: pool.settings && typeof pool.settings === "object" ? pool.settings : {}
 		};
@@ -5190,11 +5258,15 @@ function poolStore(prefix, storage) {
 	return {
 		load,
 		update,
-		record(s, health) {
+		record(s, health, model) {
 			if (!health.size) return;
 			try {
 				update((doc) => {
-					for (const k of doc[s]?.keys ?? []) k.status = health.get(k.id) ?? k.status;
+					const now = Date.now();
+					for (const k of doc[s]?.keys ?? []) {
+						const verdict = health.get(k.id);
+						if (verdict) k.status = nextStatus(k.status, verdict, model, now);
+					}
 				});
 			} catch {}
 		},
@@ -5216,24 +5288,23 @@ function poolStore(prefix, storage) {
 	};
 }
 var origin = (s, settings) => (settings.base_url || ORIGINS[s]).replace(/\/+$/, "");
-function unusable(s, pool, now) {
+function unusable(s, pool, now, model) {
 	const name = SERVICE_INFO[s].name;
-	const untils = pool.keys.flatMap((k) => {
-		const until = k.enabled && k.status.state === "limited" && k.status.until ? Date.parse(k.status.until) : 0;
-		return until > now ? [until] : [];
-	});
-	if (untils.length) return new AiError("rate_limit", `Every ${name} key is limited until ${new Date(Math.min(...untils)).toLocaleTimeString()}.`, 429, "keys_limited");
-	return new AiError("auth", `No usable ${name} key is saved.`, 503, "no_keys");
+	const untils = pool.keys.map((k) => usableAt(k, now, model)).filter((at) => at > now);
+	if (!untils.length) return new AiError("auth", `No usable ${name} key is saved.`, 503, "no_keys");
+	const retryAt = Math.min(...untils);
+	return new AiError("rate_limit", `Every ${model ? `${name} key for ${model}` : `${name} key`} is limited until ${new Date(retryAt).toLocaleTimeString()}.`, 429, "keys_limited", retryAt);
 }
 /**
-* runs a request with the usable keys of the service in round-robin order. It goes on to the next key on the answers
-* of the health table and returns the first answer that is not one of them, else the last vendor answer.
+* runs a request for `model` with the usable keys of the service in round-robin order. It goes on to the next key on
+* the answers of the health table and returns the first answer that is not one of them, else the last vendor answer.
+* A limited answer carries the computed end of the limit as Retry-After.
 */
-async function balance(ctx, s, run, signal) {
+async function balance(ctx, s, run, signal, model) {
 	const pool = ctx.store.load()[s] ?? emptyPool();
 	const now = Date.now();
-	const usable = pool.keys.filter((k) => usableKey(k, now));
-	if (!usable.length) throw unusable(s, pool, now);
+	const usable = pool.keys.filter((k) => usableKey(k, now, model));
+	if (!usable.length) throw unusable(s, pool, now, model);
 	const start = (ctx.counters.get(s) ?? 0) % usable.length;
 	ctx.counters.set(s, start + 1);
 	const base = origin(s, pool.settings);
@@ -5251,25 +5322,24 @@ async function balance(ctx, s, run, signal) {
 				continue;
 			}
 			if (res.ok) {
-				health.set(key.id, {
-					state: "ok",
-					at: (/* @__PURE__ */ new Date()).toISOString()
-				});
+				health.set(key.id, { kind: "ok" });
 				return res;
 			}
 			const body = await res.text().catch(() => "");
-			const verdict = judge(res.status, res.headers, body, Date.now());
+			const verdict = judge(res.status, res.headers, body, Date.now(), model);
+			const headers = new Headers(res.headers);
+			if (verdict.kind === "limited") headers.set("Retry-After", String(Math.max(0, Math.ceil((verdict.until - Date.now()) / 1e3))));
 			const copy = new Response(body, {
 				status: res.status,
 				statusText: res.statusText,
-				headers: res.headers
+				headers
 			});
 			if (verdict.kind === "answer") return copy;
-			if (verdict.kind === "invalid" || verdict.kind === "limited") health.set(key.id, verdict.status);
+			health.set(key.id, verdict);
 			last = copy;
 		}
 	} finally {
-		ctx.store.record(s, health);
+		ctx.store.record(s, health, model);
 	}
 	if (last) return last;
 	throw new AiError("network", failure?.message || "network error");
@@ -5302,8 +5372,8 @@ async function generateImage(ctx, s, request, signal) {
 		model: request.model || use?.model || ""
 	};
 	if (!req.model) throw new AiError("bad_request", "No image model is chosen.");
-	if (s === "openai-platform") return openaiImage(await (await ok(await balance(ctx, s, post(ctx, s, "/v1/images/generations", deepMerge(openaiImageBody(req), use?.body), signal), signal))).json());
-	return geminiInline(await (await ok(await balance(ctx, s, post(ctx, s, generateContent(req.model), deepMerge(geminiImageBody(req), use?.body), signal), signal))).json(), "image");
+	if (s === "openai-platform") return openaiImage(await (await ok(await balance(ctx, s, post(ctx, s, "/v1/images/generations", deepMerge(openaiImageBody(req), use?.body), signal), signal, req.model))).json());
+	return geminiInline(await (await ok(await balance(ctx, s, post(ctx, s, generateContent(req.model), deepMerge(geminiImageBody(req), use?.body), signal), signal, req.model))).json(), "image");
 }
 async function synthesizeSpeech(ctx, s, request, signal) {
 	if (s === "anthropic-claude-platform") throw new AiError("bad_request", `${SERVICE_INFO[s].name} cannot synthesize speech`);
@@ -5316,10 +5386,10 @@ async function synthesizeSpeech(ctx, s, request, signal) {
 	};
 	if (!req.model) throw new AiError("bad_request", "No speech model is chosen.");
 	if (s === "openai-platform") return {
-		data: await base64(await (await ok(await balance(ctx, s, post(ctx, s, "/v1/audio/speech", deepMerge(openaiSpeechBody(req), use?.body), signal), signal))).blob()),
+		data: await base64(await (await ok(await balance(ctx, s, post(ctx, s, "/v1/audio/speech", deepMerge(openaiSpeechBody(req), use?.body), signal), signal, req.model))).blob()),
 		mimeType: audioType(req.format)
 	};
-	return playableAudio(geminiInline(await (await ok(await balance(ctx, s, post(ctx, s, generateContent(req.model), deepMerge(geminiSpeechBody(req), use?.body), signal), signal))).json(), "audio"));
+	return playableAudio(geminiInline(await (await ok(await balance(ctx, s, post(ctx, s, generateContent(req.model), deepMerge(geminiSpeechBody(req), use?.body), signal), signal, req.model))).json(), "audio"));
 }
 /** the chat request of one attempt. Settings fill a missing model and their body wins over the app's. */
 function chatAttempt(ctx, s, model, body, signal) {
@@ -5357,13 +5427,13 @@ async function addKey(ctx, s, secret, label) {
 	}
 	const body = res.ok ? "" : await res.text().catch(() => "");
 	const verdict = judge(res.status, res.headers, body, Date.now());
-	if (verdict.kind !== "ok" && verdict.kind !== "limited") throw toAiError(res.status, body);
+	if (verdict.kind !== "ok" && verdict.kind !== "limited") throw toAiError(res.status, body, res.headers);
 	const stored = {
 		id: newId(),
 		label: label.trim(),
 		key,
 		enabled: true,
-		status: verdict.status
+		status: nextStatus({ state: "" }, verdict, void 0, Date.now())
 	};
 	ctx.store.update((doc) => (doc[s] ??= emptyPool()).keys.push(stored));
 	return {
@@ -5380,12 +5450,14 @@ async function checkKeys(ctx, s) {
 	const health = /* @__PURE__ */ new Map();
 	await Promise.all(pool.keys.filter((k) => k.enabled).map(async (k) => {
 		const res = await fetchModels(ctx, s, k.key, base).catch(() => null);
-		if (!res) return;
-		const verdict = judge(res.status, res.headers, res.ok ? "" : await res.text().catch(() => ""), Date.now());
-		if (verdict.kind === "ok" || verdict.kind === "invalid" || verdict.kind === "limited") health.set(k.id, verdict.status);
+		if (res) health.set(k.id, judge(res.status, res.headers, res.ok ? "" : await res.text().catch(() => ""), Date.now()));
 	}));
 	ctx.store.update((doc) => {
-		for (const k of doc[s]?.keys ?? []) k.status = health.get(k.id) ?? k.status;
+		const now = Date.now();
+		for (const k of doc[s]?.keys ?? []) {
+			const verdict = health.get(k.id);
+			if (verdict) k.status = nextStatus(k.status, verdict, void 0, now);
+		}
 	});
 	return masked(ctx.store.load()[s]);
 }
@@ -5466,7 +5538,7 @@ function createBrowserKeys(options = {}) {
 		/** fails over on the HTTP status only, before any body streams */
 		transport(id) {
 			const s = keyService(id);
-			return ({ model, body }, signal) => balance(ctx, s, chatAttempt(ctx, s, model, body, signal), signal);
+			return ({ model, body }, signal) => balance(ctx, s, chatAttempt(ctx, s, model, body, signal), signal, model || store.load()[s]?.settings.chat?.model || void 0);
 		}
 	};
 }
@@ -5632,9 +5704,9 @@ function serverClient(options) {
 		const text = await res.text();
 		if (!res.ok) {
 			const e = serverError(text);
-			if (!e) throw toAiError(res.status, text);
+			if (!e) throw toAiError(res.status, text, res.headers);
 			if (e.fields) throw new ServerFieldsError(message(e.code, e.message), res.status, e.code, e.fields);
-			throw new AiError(res.status === 401 || res.status === 403 || AUTH_CODES.test(e.code) ? "auth" : res.status === 429 ? "rate_limit" : res.status >= 500 ? "server" : "bad_request", message(e.code, e.message), res.status, e.code);
+			throw new AiError(res.status === 401 || res.status === 403 || AUTH_CODES.test(e.code) ? "auth" : res.status === 429 ? "rate_limit" : res.status >= 500 ? "server" : "bad_request", message(e.code, e.message), res.status, e.code, res.status === 429 ? retryAfter(res.headers) : void 0);
 		}
 		return {
 			status: res.status,
@@ -5649,7 +5721,10 @@ function serverClient(options) {
 		call
 	};
 }
-/** a chat error of the server itself gets the vendor shape the harness reads, and sign-in errors become 401 */
+/**
+* a chat error of the server itself gets the vendor shape the harness reads, and sign-in errors become 401. Retry-After
+* stays, so the caller learns when a limit ends.
+*/
 async function chatError(res, message) {
 	if (res.ok) return res;
 	const text = await res.text();
@@ -5659,12 +5734,15 @@ async function chatError(res, message) {
 		headers: res.headers
 	});
 	const status = AUTH_CODES.test(e.code) ? 401 : res.status;
+	const headers = new Headers({ "Content-Type": "application/json" });
+	const retry = res.headers.get("Retry-After");
+	if (retry) headers.set("Retry-After", retry);
 	return new Response(JSON.stringify({ error: {
 		code: e.code,
 		message: message(e.code, e.message)
 	} }), {
 		status,
-		headers: { "Content-Type": "application/json" }
+		headers
 	});
 }
 /** the connection of a service status. Login services keep their id, site pools become `site:<service>`. */
@@ -6503,9 +6581,12 @@ function createNarrator(synthesize, play = playBlob) {
 			state.loading = true;
 			state.error = null;
 			run(id, chunks, own.signal).catch((e) => {
-				if (!own.signal.aborted) state.error = {
+				if (own.signal.aborted) return;
+				const retryAt = e instanceof AiError && e.kind === "rate_limit" ? e.retryAt : void 0;
+				state.error = {
 					id,
-					message: errorText(e)
+					message: errorText(e),
+					...retryAt && { retryAt }
 				};
 			}).finally(() => {
 				if (controller === own) stop();
@@ -7222,15 +7303,15 @@ var _hoisted_22$3 = {
 	class: "ai-error",
 	role: "alert"
 };
-var _hoisted_23$2 = {
+var _hoisted_23$3 = {
 	key: 0,
 	class: "ai-error-text"
 };
-var _hoisted_24$2 = {
+var _hoisted_24$3 = {
 	key: 1,
 	class: "ai-error-text"
 };
-var _hoisted_25$2 = {
+var _hoisted_25$3 = {
 	key: 0,
 	class: "ai-error-headline"
 };
@@ -7311,6 +7392,13 @@ var AiChatLog_default = /* @__PURE__ */ defineComponent({
 		onMounted(() => scrollToEnd(true));
 		const narration = createNarrator(async (text, signal) => (await ai.synthesizeSpeech(text, { signal })).blob);
 		onBeforeUnmount(() => narration.stop());
+		function narrationError(error) {
+			if (!error.retryAt) return t("errors.playback", { message: error.message });
+			return t("errors.playbackRetry", {
+				message: error.message,
+				time: relativeTime(new Date(error.retryAt).toISOString(), ai.locale())
+			});
+		}
 		__expose({ scrollToEnd: () => scrollToEnd(true) });
 		return (_ctx, _cache) => {
 			return openBlock(), createElementBlock("div", {
@@ -7385,7 +7473,7 @@ var AiChatLog_default = /* @__PURE__ */ defineComponent({
 							class: "ai-icon-btn ai-sm ai-narrate",
 							onClick: ($event) => unref(narration).toggle(e.id, unref(markdownText)(e.content))
 						}, [unref(narration).playing === e.id && unref(narration).loading ? (openBlock(), createElementBlock("span", _hoisted_15$8)) : unref(narration).playing === e.id ? (openBlock(), createBlock(unref(Square), { key: 1 })) : (openBlock(), createBlock(unref(Volume2), { key: 2 }))], 8, _hoisted_14$9)), [[unref(vTooltip), unref(narration).playing === e.id ? unref(t)("stopNarration") : unref(t)("narrate")]]) : createCommentVNode("", true)])) : createCommentVNode("", true),
-						unref(narration).error?.id === e.id ? (openBlock(), createElementBlock("p", _hoisted_16$7, toDisplayString(unref(t)("errors.playback", { message: unref(narration).error.message })), 1)) : createCommentVNode("", true)
+						unref(narration).error?.id === e.id ? (openBlock(), createElementBlock("p", _hoisted_16$7, toDisplayString(narrationError(unref(narration).error)), 1)) : createCommentVNode("", true)
 					])) : e.role === "reminder" ? (openBlock(), createElementBlock("li", _hoisted_17$7, toDisplayString(unref(t)("reminder")), 1)) : e.role === "tool" && unref(state).approval && e.status === "awaiting" && unref(state).approval.toolCallId === e.toolCallId ? (openBlock(), createElementBlock("li", _hoisted_18$6, [createVNode(AiApproval_default, {
 						approval: unref(state).approval,
 						ai: unref(ai)
@@ -7400,13 +7488,13 @@ var AiChatLog_default = /* @__PURE__ */ defineComponent({
 				}, null, -1)), createElementVNode("span", _hoisted_21$4, toDisplayString(activityText.value), 1)])) : createCommentVNode("", true),
 				unref(state).error ? (openBlock(), createElementBlock("div", _hoisted_22$3, [
 					createVNode(unref(AlertCircle), { class: "ai-error-icon" }),
-					unref(state).error.failures?.length ? (openBlock(), createElementBlock("span", _hoisted_23$2, [(openBlock(true), createElementBlock(Fragment, null, renderList(unref(state).error.failures, (f) => {
+					unref(state).error.failures?.length ? (openBlock(), createElementBlock("span", _hoisted_23$3, [(openBlock(true), createElementBlock(Fragment, null, renderList(unref(state).error.failures, (f) => {
 						return withDirectives((openBlock(), createElementBlock("span", {
 							key: f.id,
 							class: "ai-failure",
 							tabindex: "0"
 						}, [createTextVNode(toDisplayString(unref(t)("errors.tools", { name: f.name })), 1)])), [[unref(vTooltip), f.error]]);
-					}), 128))])) : (openBlock(), createElementBlock("span", _hoisted_24$2, [errorHeadline.value ? (openBlock(), createElementBlock("strong", _hoisted_25$2, toDisplayString(errorHeadline.value), 1)) : createCommentVNode("", true), createTextVNode(" " + toDisplayString(unref(state).error.message), 1)])),
+					}), 128))])) : (openBlock(), createElementBlock("span", _hoisted_24$3, [errorHeadline.value ? (openBlock(), createElementBlock("strong", _hoisted_25$3, toDisplayString(errorHeadline.value), 1)) : createCommentVNode("", true), createTextVNode(" " + toDisplayString(unref(state).error.message), 1)])),
 					unref(state).error.kind === "auth" && unref(ai).options.openSettings ? withDirectives((openBlock(), createElementBlock("button", {
 						key: 2,
 						type: "button",
@@ -9392,41 +9480,48 @@ var _hoisted_10$5 = {
 var _hoisted_11$5 = ["aria-label"];
 var _hoisted_12$5 = {
 	key: 0,
+	class: "ai-key-limits"
+};
+var _hoisted_13$5 = ["tabindex"];
+var _hoisted_14$5 = { class: "ai-key-limit-model ai-mono ai-truncate" };
+var _hoisted_15$5 = { class: "ai-key-limit-time" };
+var _hoisted_16$4 = {
+	key: 1,
 	class: "ai-key-reason"
 };
-var _hoisted_13$5 = {
-	key: 1,
+var _hoisted_17$4 = {
+	key: 2,
 	class: "ai-card-error",
 	role: "alert"
 };
-var _hoisted_14$5 = [
+var _hoisted_18$4 = [
 	"aria-label",
 	"disabled",
 	"onClick"
 ];
-var _hoisted_15$5 = {
+var _hoisted_19$4 = {
 	key: 1,
 	class: "ai-settings-hint ai-keys-empty"
 };
-var _hoisted_16$4 = [
+var _hoisted_20$4 = [
 	"placeholder",
 	"aria-label",
 	"disabled"
 ];
-var _hoisted_17$4 = { class: "ai-paste ai-key-add-secret" };
-var _hoisted_18$4 = [
+var _hoisted_21$3 = { class: "ai-paste ai-key-add-secret" };
+var _hoisted_22$2 = [
 	"type",
 	"placeholder",
 	"aria-label",
 	"disabled"
 ];
-var _hoisted_19$4 = ["aria-label", "aria-pressed"];
-var _hoisted_20$4 = ["disabled"];
-var _hoisted_21$3 = {
+var _hoisted_23$2 = ["aria-label", "aria-pressed"];
+var _hoisted_24$2 = ["disabled"];
+var _hoisted_25$2 = {
 	key: 0,
 	class: "ai-spinner"
 };
-var _hoisted_22$2 = {
+var _hoisted_26$2 = {
 	key: 0,
 	class: "ai-card-error",
 	role: "alert"
@@ -9483,6 +9578,14 @@ var AiKeyList_default = /* @__PURE__ */ defineComponent({
 			};
 		}
 		const detail = (k) => [k.status.code, k.status.reason].filter(Boolean).join(": ");
+		/** the model limits of a key that still hold, the soonest first */
+		function limits(k, now = Date.now()) {
+			return Object.entries(k.status.models ?? {}).filter(([, limit]) => Date.parse(limit.until) > now).toSorted(([, a], [, b]) => Date.parse(a.until) - Date.parse(b.until)).map(([model, limit]) => ({
+				model,
+				time: relativeTime(limit.until, props.locale, now),
+				detail: [limit.code, limit.reason].filter(Boolean).join(": ")
+			}));
+		}
 		async function submit() {
 			if (!props.add || adding.value || !secret.value.trim()) return;
 			adding.value = true;
@@ -9519,8 +9622,14 @@ var AiKeyList_default = /* @__PURE__ */ defineComponent({
 							size: 13,
 							"aria-hidden": "true"
 						})], 8, _hoisted_11$5)), [[unref(vTooltip), __props.t("keys.env", { name: k.env })]]) : createCommentVNode("", true)]),
-						k.status.state === "invalid" && k.status.reason ? (openBlock(), createElementBlock("p", _hoisted_12$5, toDisplayString(k.status.reason), 1)) : createCommentVNode("", true),
-						__props.errors?.[k.id] ? (openBlock(), createElementBlock("p", _hoisted_13$5, toDisplayString(__props.errors[k.id]), 1)) : createCommentVNode("", true)
+						!k.pending && limits(k).length ? (openBlock(), createElementBlock("ul", _hoisted_12$5, [(openBlock(true), createElementBlock(Fragment, null, renderList(limits(k), (l) => {
+							return withDirectives((openBlock(), createElementBlock("li", {
+								key: l.model,
+								tabindex: l.detail ? 0 : void 0
+							}, [createElementVNode("span", _hoisted_14$5, toDisplayString(l.model), 1), createElementVNode("span", _hoisted_15$5, toDisplayString(__props.t("keys.modelLimited", { time: l.time })), 1)], 8, _hoisted_13$5)), [[unref(vTooltip), l.detail || null]]);
+						}), 128))])) : createCommentVNode("", true),
+						k.status.state === "invalid" && k.status.reason ? (openBlock(), createElementBlock("p", _hoisted_16$4, toDisplayString(k.status.reason), 1)) : createCommentVNode("", true),
+						__props.errors?.[k.id] ? (openBlock(), createElementBlock("p", _hoisted_17$4, toDisplayString(__props.errors[k.id]), 1)) : createCommentVNode("", true)
 					]),
 					createVNode(AiSwitch_default, {
 						"model-value": k.enabled,
@@ -9540,9 +9649,9 @@ var AiKeyList_default = /* @__PURE__ */ defineComponent({
 						class: "ai-icon-btn",
 						disabled: __props.busy,
 						onClick: ($event) => emit("remove", k.id)
-					}, [createVNode(unref(Trash2))], 8, _hoisted_14$5)), [[unref(vTooltip), __props.t("keys.remove")]]) : createCommentVNode("", true)
+					}, [createVNode(unref(Trash2))], 8, _hoisted_18$4)), [[unref(vTooltip), __props.t("keys.remove")]]) : createCommentVNode("", true)
 				], 2);
-			}), 128))])) : (openBlock(), createElementBlock("p", _hoisted_15$5, toDisplayString(__props.t("keys.none")), 1)), __props.add ? (openBlock(), createElementBlock("form", {
+			}), 128))])) : (openBlock(), createElementBlock("p", _hoisted_19$4, toDisplayString(__props.t("keys.none")), 1)), __props.add ? (openBlock(), createElementBlock("form", {
 				key: 2,
 				class: "ai-key-add",
 				onSubmit: withModifiers(submit, ["prevent"])
@@ -9554,8 +9663,8 @@ var AiKeyList_default = /* @__PURE__ */ defineComponent({
 					placeholder: __props.t("keys.labelPlaceholder"),
 					"aria-label": __props.t("keys.label"),
 					disabled: adding.value || __props.busy
-				}, null, 8, _hoisted_16$4), [[vModelText, label.value]]),
-				createElementVNode("div", _hoisted_17$4, [
+				}, null, 8, _hoisted_20$4), [[vModelText, label.value]]),
+				createElementVNode("div", _hoisted_21$3, [
 					withDirectives(createElementVNode("input", {
 						"onUpdate:modelValue": _cache[1] || (_cache[1] = ($event) => secret.value = $event),
 						class: "ai-input ai-mono",
@@ -9566,21 +9675,21 @@ var AiKeyList_default = /* @__PURE__ */ defineComponent({
 						autocomplete: "off",
 						spellcheck: "false",
 						disabled: adding.value || __props.busy
-					}, null, 8, _hoisted_18$4), [[vModelDynamic, secret.value]]),
+					}, null, 8, _hoisted_22$2), [[vModelDynamic, secret.value]]),
 					withDirectives((openBlock(), createElementBlock("button", {
 						type: "button",
 						class: "ai-icon-btn",
 						"aria-label": visible.value ? __props.t("connections.hideKey") : __props.t("connections.showKey"),
 						"aria-pressed": visible.value,
 						onClick: _cache[2] || (_cache[2] = ($event) => visible.value = !visible.value)
-					}, [visible.value ? (openBlock(), createBlock(unref(EyeOff), { key: 0 })) : (openBlock(), createBlock(unref(Eye), { key: 1 }))], 8, _hoisted_19$4)), [[unref(vTooltip), visible.value ? __props.t("connections.hideKey") : __props.t("connections.showKey")]]),
+					}, [visible.value ? (openBlock(), createBlock(unref(EyeOff), { key: 0 })) : (openBlock(), createBlock(unref(Eye), { key: 1 }))], 8, _hoisted_23$2)), [[unref(vTooltip), visible.value ? __props.t("connections.hideKey") : __props.t("connections.showKey")]]),
 					createElementVNode("button", {
 						type: "submit",
 						class: "ai-btn ai-sm",
 						disabled: adding.value || __props.busy || !secret.value.trim()
-					}, [adding.value ? (openBlock(), createElementBlock("span", _hoisted_21$3)) : createCommentVNode("", true), createTextVNode(toDisplayString(adding.value ? __props.t("keys.adding") : __props.t("keys.add")), 1)], 8, _hoisted_20$4)
+					}, [adding.value ? (openBlock(), createElementBlock("span", _hoisted_25$2)) : createCommentVNode("", true), createTextVNode(toDisplayString(adding.value ? __props.t("keys.adding") : __props.t("keys.add")), 1)], 8, _hoisted_24$2)
 				]),
-				addError.value ? (openBlock(), createElementBlock("p", _hoisted_22$2, toDisplayString(addError.value), 1)) : createCommentVNode("", true)
+				addError.value ? (openBlock(), createElementBlock("p", _hoisted_26$2, toDisplayString(addError.value), 1)) : createCommentVNode("", true)
 			], 32)) : createCommentVNode("", true)]);
 		};
 	}
@@ -10851,6 +10960,7 @@ var AiSiteSettings_default = /* @__PURE__ */ defineComponent({
 		}
 		const dirty = computed(() => !!draft.value && !!baseline.value && JSON.stringify(toInput(draft.value)) !== JSON.stringify(toInput(toDraft(baseline.value))));
 		const blocked = computed(() => KEY_SERVICES.some((s) => valid[s] === false));
+		const loginIds = computed(() => LOGIN_SERVICES.filter((s) => !!draft.value && s in draft.value.logins));
 		function apply(doc) {
 			baseline.value = doc;
 			draft.value = toDraft(doc);
@@ -10955,12 +11065,12 @@ var AiSiteSettings_default = /* @__PURE__ */ defineComponent({
 				class: "ai-btn ai-sm",
 				onClick: load
 			}, toDisplayString(unref(t)("retry")), 1)])) : (openBlock(), createElementBlock(Fragment, { key: 2 }, [
-				Object.keys(draft.value.logins).length ? (openBlock(), createElementBlock("section", _hoisted_5, [
+				loginIds.value.length ? (openBlock(), createElementBlock("section", _hoisted_5, [
 					createElementVNode("h3", null, toDisplayString(unref(t)("site.logins")), 1),
 					createElementVNode("p", _hoisted_6, toDisplayString(unref(t)("site.loginsHint")), 1),
-					createElementVNode("div", _hoisted_7, [createElementVNode("div", _hoisted_8, [(openBlock(true), createElementBlock(Fragment, null, renderList(draft.value.logins, (on, id) => {
+					createElementVNode("div", _hoisted_7, [createElementVNode("div", _hoisted_8, [(openBlock(true), createElementBlock(Fragment, null, renderList(loginIds.value, (id) => {
 						return openBlock(), createElementBlock(Fragment, { key: id }, [createVNode(AiSwitch_default, {
-							"model-value": !!on,
+							"model-value": !!draft.value.logins[id],
 							label: unref(SERVICE_INFO)[id].name,
 							disabled: saving.value,
 							"onUpdate:modelValue": ($event) => draft.value.logins[id] = $event

@@ -53,6 +53,14 @@ function health(k: KeyRow, now = Date.now()): { tone: string; text: string; time
 
 const detail = (k: KeyRow) => [k.status.code, k.status.reason].filter(Boolean).join(": ");
 
+/** the model limits of a key that still hold, the soonest first */
+function limits(k: KeyRow, now = Date.now()) {
+  return Object.entries(k.status.models ?? {})
+    .filter(([, limit]) => Date.parse(limit.until) > now)
+    .toSorted(([, a], [, b]) => Date.parse(a.until) - Date.parse(b.until))
+    .map(([model, limit]) => ({ model, time: relativeTime(limit.until, props.locale, now), detail: [limit.code, limit.reason].filter(Boolean).join(": ") }));
+}
+
 async function submit() {
   if (!props.add || adding.value || !secret.value.trim()) return;
   adding.value = true;
@@ -87,6 +95,12 @@ async function submit() {
             </template>
             <span v-if="k.env" v-tooltip="t('keys.env', { name: k.env })" :aria-label="t('keys.env', { name: k.env })" role="img" class="ai-key-env" tabindex="0"><Server :size="13" aria-hidden="true" /></span>
           </div>
+          <ul v-if="!k.pending && limits(k).length" class="ai-key-limits">
+            <li v-for="l in limits(k)" :key="l.model" v-tooltip="l.detail || null" :tabindex="l.detail ? 0 : undefined">
+              <span class="ai-key-limit-model ai-mono ai-truncate">{{ l.model }}</span>
+              <span class="ai-key-limit-time">{{ t("keys.modelLimited", { time: l.time }) }}</span>
+            </li>
+          </ul>
           <p v-if="k.status.state === 'invalid' && k.status.reason" class="ai-key-reason">{{ k.status.reason }}</p>
           <p v-if="errors?.[k.id]" class="ai-card-error" role="alert">{{ errors[k.id] }}</p>
         </div>
@@ -205,6 +219,32 @@ async function submit() {
   font-family: var(--vc-font-mono);
   font-size: 11.5px;
   overflow-wrap: anywhere;
+}
+.ai-key-limits {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  margin: 5px 0 0;
+  padding: 0;
+  list-style: none;
+  font-size: 12px;
+}
+.ai-key-limits li {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 0 8px;
+  width: fit-content;
+  max-width: 100%;
+  border-radius: 4px;
+}
+.ai-key-limit-model {
+  max-width: 100%;
+  color: var(--vc-fg-strong);
+  font-size: 11.5px;
+}
+.ai-key-limit-time {
+  color: var(--vc-warning);
 }
 .ai-key-reason {
   margin: 4px 0 0;

@@ -72,14 +72,14 @@ describe("browser key pools", () => {
     expect((await keys.connections()).find((c) => c.id === "openai-platform")?.connected).toBe(true);
   });
 
-  it("skips a limited key until Retry-After passes, then uses it again", async () => {
+  it("skips a key limited for the model until Retry-After passes, then uses it again", async () => {
     vi.useFakeTimers({ toFake: ["Date"] });
     vi.setSystemTime(new Date("2026-12-06T10:00:00Z"));
     let limited = true;
     const { fetch, calls } = vendor((key) => (key === "sk-otter-1" && limited ? json({ error: { message: "slow down, otter" } }, 429, { "Retry-After": "120" }) : new Response("ok")));
     const keys = createBrowserKeys({ storage: seeded({ "openai-platform": [["a", "sk-otter-1"], ["b", "sk-otter-2"]] }), fetch });
     await keys.transport("openai-platform")(chat);
-    expect((await statuses(keys, "openai-platform")).a).toMatchObject({ state: "limited", until: "2026-12-06T10:02:00.000Z" });
+    expect((await statuses(keys, "openai-platform")).a).toMatchObject({ state: "", models: { "gpt-otter": { until: "2026-12-06T10:02:00.000Z", reason: "slow down, otter" } } });
     limited = false;
     await keys.transport("openai-platform")(chat);
     await keys.transport("openai-platform")(chat);
@@ -89,7 +89,43 @@ describe("browser key pools", () => {
     await keys.transport("openai-platform")(chat);
     await keys.transport("openai-platform")(chat);
     expect(calls.map((c) => c.key).sort()).toEqual(["sk-otter-1", "sk-otter-2"]);
-    expect((await statuses(keys, "openai-platform")).a).toMatchObject({ state: "ok" });
+    expect((await statuses(keys, "openai-platform")).a).toEqual({ state: "ok", at: "2026-12-06T10:02:01.000Z" });
+  });
+
+  it("limits a key for one model only and keeps serving the others", async () => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    vi.setSystemTime(new Date("2026-12-06T10:00:00Z"));
+    const exhausted = {
+      error: {
+        code: 429,
+        status: "RESOURCE_EXHAUSTED",
+        message: "You exceeded your current quota.",
+        details: [
+          { "@type": "type.googleapis.com/google.rpc.QuotaFailure", violations: [{ quotaDimensions: { model: "gemini-otter-image" } }] },
+          { "@type": "type.googleapis.com/google.rpc.RetryInfo", retryDelay: "5201s" },
+        ],
+      },
+    };
+    const { fetch, calls } = vendor((_, url) =>
+      url.includes("gemini-otter-image")
+        ? json(exhausted, 429)
+        : url.includes("/v1beta/models?")
+          ? json({ models: [{ name: "models/gemini-otter", supportedGenerationMethods: ["generateContent"] }] })
+          : json({ candidates: [{ content: { parts: [{ inlineData: { mimeType: "audio/wav", data: "AQID" } }] } }] }),
+    );
+    const keys = createBrowserKeys({ storage: seeded({ "google-studio": [["a", "AIza-otter-1"]] }), fetch });
+    const image = { model: "gemini-otter-image", prompt: "an otter", size: "1024x1024" };
+    const until = Date.parse("2026-12-06T10:00:00Z") + 5201_000;
+    await expect(keys.generateImage("google-studio", image)).rejects.toMatchObject({ kind: "rate_limit", retryAt: until });
+    expect((await statuses(keys, "google-studio")).a).toEqual({ state: "", models: { "gemini-otter-image": { until: new Date(until).toISOString(), code: "RESOURCE_EXHAUSTED", reason: "You exceeded your current quota.", at: "2026-12-06T10:00:00.000Z" } } });
+    await expect(keys.generateImage("google-studio", image)).rejects.toMatchObject({ kind: "rate_limit", code: "keys_limited", retryAt: until });
+    expect(calls).toHaveLength(1);
+    expect((await keys.synthesizeSpeech("google-studio", { model: "gemini-otter-tts", text: "Ahoj" })).data).toBeTruthy();
+    expect((await keys.models("google-studio")).map((m) => m.id)).toEqual(["gemini-otter"]);
+    expect((await statuses(keys, "google-studio")).a).toMatchObject({ state: "ok", models: { "gemini-otter-image": { until: new Date(until).toISOString() } } });
+    vi.setSystemTime(until + 1000);
+    await keys.synthesizeSpeech("google-studio", { model: "gemini-otter-tts", text: "Ahoj" });
+    expect((await statuses(keys, "google-studio")).a).toEqual({ state: "ok", at: new Date(until + 1000).toISOString() });
   });
 
   it("answers keys_limited when every usable key is limited and no_keys without any", async () => {
@@ -98,7 +134,8 @@ describe("browser key pools", () => {
     const { fetch } = vendor(() => json({ error: { code: "insufficient_quota", message: "Out of otter credits." } }, 429));
     const keys = createBrowserKeys({ storage: seeded({ "openai-platform": [["a", "sk-otter-1"]] }), fetch });
     expect((await keys.transport("openai-platform")(chat)).status).toBe(429);
-    expect((await statuses(keys, "openai-platform")).a).toMatchObject({ state: "limited", code: "insufficient_quota", until: "2026-12-06T10:10:00.000Z" });
+    expect((await statuses(keys, "openai-platform")).a).toEqual({ state: "limited", code: "insufficient_quota", reason: "Out of otter credits.", at: "2026-12-06T10:00:00.000Z", until: "2026-12-06T10:10:00.000Z" });
+    await expect(keys.models("openai-platform")).rejects.toMatchObject({ code: "keys_limited", retryAt: Date.parse("2026-12-06T10:10:00Z") });
     await expect(keys.transport("openai-platform")(chat)).rejects.toMatchObject({ kind: "rate_limit", code: "keys_limited", status: 429 });
     await expect(keys.models("google-studio")).rejects.toMatchObject({ kind: "auth", code: "no_keys", status: 503 });
   });

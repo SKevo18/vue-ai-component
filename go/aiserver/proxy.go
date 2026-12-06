@@ -159,12 +159,9 @@ func (h *Handler) siteChat(w http.ResponseWriter, r *http.Request, t *target, pa
 	if err := mergePayload(payload, us.Body); err != nil {
 		return err
 	}
-	if err := h.siteUse(r, t, useChat); err != nil {
-		return err
-	}
 	ctx := r.Context()
 	var resp *http.Response
-	err := h.siteRun(ctx, t, useChat, func(c *Credential) error {
+	err := h.siteRun(ctx, t, useChat, model, func() error { return h.siteUse(r, t, useChat) }, func(c *Credential) error {
 		req, err := t.vendor.chat(ctx, h, c, maps.Clone(payload))
 		if err != nil {
 			return err
@@ -198,11 +195,14 @@ func (h *Handler) siteChat(w http.ResponseWriter, r *http.Request, t *target, pa
 	return nil
 }
 
-// writeVendorError passes a vendor's error answer on with its status and content type.
+// writeVendorError passes a vendor's error answer on with its status and content type, and the Retry-After of a 429.
 func writeVendorError(w http.ResponseWriter, status int, header http.Header, body []byte) {
 	ct := header.Get("Content-Type")
 	if ct == "" {
 		ct = "application/json"
+	}
+	if ra := header.Get("Retry-After"); ra != "" && status == http.StatusTooManyRequests {
+		w.Header().Set("Retry-After", ra)
 	}
 	w.Header().Set("Content-Type", ct)
 	w.Header().Set("Cache-Control", "no-store")

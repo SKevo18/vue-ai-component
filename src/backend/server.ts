@@ -1,4 +1,4 @@
-import { toAiError } from "../core/sse";
+import { retryAfter, toAiError } from "../core/sse";
 import { AiError } from "../core/types";
 import { KEY_SERVICES, LOGIN_SERVICES, SERVICE_INFO, service as serviceInfo, type KeyServiceId, type KeyStatus, type LoginServiceId, type ServiceId, type ServiceSettings, type ServiceUse } from "./services";
 import type { AiBackend, AiConnection, AiModel, ChatTransport, LoginResult, LoginStart, MediaBackend, MediaContent } from "./types";
@@ -165,10 +165,10 @@ function serverClient(options: ClientOptions): Client {
     const text = await res.text();
     if (!res.ok) {
       const e = serverError(text);
-      if (!e) throw toAiError(res.status, text);
+      if (!e) throw toAiError(res.status, text, res.headers);
       if (e.fields) throw new ServerFieldsError(message(e.code, e.message), res.status, e.code, e.fields);
       const kind = res.status === 401 || res.status === 403 || AUTH_CODES.test(e.code) ? "auth" : res.status === 429 ? "rate_limit" : res.status >= 500 ? "server" : "bad_request";
-      throw new AiError(kind, message(e.code, e.message), res.status, e.code);
+      throw new AiError(kind, message(e.code, e.message), res.status, e.code, res.status === 429 ? retryAfter(res.headers) : undefined);
     }
     return { status: res.status, data: (text ? JSON.parse(text) : null) as T };
   }
@@ -176,14 +176,20 @@ function serverClient(options: ClientOptions): Client {
   return { base, fetch: doFetch, headers, message, call };
 }
 
-/** a chat error of the server itself gets the vendor shape the harness reads, and sign-in errors become 401 */
+/**
+ * a chat error of the server itself gets the vendor shape the harness reads, and sign-in errors become 401. Retry-After
+ * stays, so the caller learns when a limit ends.
+ */
 async function chatError(res: Response, message: Client["message"]): Promise<Response> {
   if (res.ok) return res;
   const text = await res.text();
   const e = serverError(text);
   if (!e || !(e.flat || AUTH_CODES.test(e.code) || e.code.startsWith("oauth_"))) return new Response(text, { status: res.status, headers: res.headers });
   const status = AUTH_CODES.test(e.code) ? 401 : res.status;
-  return new Response(JSON.stringify({ error: { code: e.code, message: message(e.code, e.message) } }), { status, headers: { "Content-Type": "application/json" } });
+  const headers = new Headers({ "Content-Type": "application/json" });
+  const retry = res.headers.get("Retry-After");
+  if (retry) headers.set("Retry-After", retry);
+  return new Response(JSON.stringify({ error: { code: e.code, message: message(e.code, e.message) } }), { status, headers });
 }
 
 /** the connection of a service status. Login services keep their id, site pools become `site:<service>`. */

@@ -3,7 +3,7 @@ import { BookOpen, ChevronRight, ExternalLink, RefreshCw } from "@lucide/vue";
 import { computed, inject, onMounted, reactive, ref, toRaw } from "vue";
 import { AI_KEY, type Ai } from "../ai";
 import { ServerFieldsError, type SiteAdmin, type SiteAdminClient, type SiteAdminInput } from "../backend/server";
-import { KEY_SERVICES, SERVICE_INFO, type KeyServiceId, type LoginServiceId, type ServiceSettings } from "../backend/services";
+import { KEY_SERVICES, LOGIN_SERVICES, SERVICE_INFO, type KeyServiceId, type LoginServiceId, type ServiceSettings } from "../backend/services";
 import { errorText } from "../core/types";
 import { createTranslator, type Translate } from "../i18n";
 import { safeLink } from "../ui/links";
@@ -71,6 +71,8 @@ function toInput(d: Draft): SiteAdminInput {
 
 const dirty = computed(() => !!draft.value && !!baseline.value && JSON.stringify(toInput(draft.value)) !== JSON.stringify(toInput(toDraft(baseline.value))));
 const blocked = computed(() => KEY_SERVICES.some((s) => valid[s] === false));
+// the sign-in toggles in SERVICES order, whatever order the document lists them in
+const loginIds = computed(() => LOGIN_SERVICES.filter((s) => !!draft.value && s in draft.value.logins));
 
 function apply(doc: SiteAdmin) {
   baseline.value = doc;
@@ -179,13 +181,13 @@ onMounted(load);
       <button type="button" class="ai-btn ai-sm" @click="load">{{ t("retry") }}</button>
     </div>
     <template v-else>
-      <section v-if="Object.keys(draft.logins).length" class="ai-settings-section">
+      <section v-if="loginIds.length" class="ai-settings-section">
         <h3>{{ t("site.logins") }}</h3>
         <p class="ai-settings-hint">{{ t("site.loginsHint") }}</p>
         <div class="ai-cards">
           <div class="ai-card ai-site-logins">
-            <template v-for="(on, id) in draft.logins" :key="id">
-              <AiSwitch :model-value="!!on" :label="SERVICE_INFO[id].name" :disabled="saving" @update:model-value="draft.logins[id] = $event" />
+            <template v-for="id in loginIds" :key="id">
+              <AiSwitch :model-value="!!draft.logins[id]" :label="SERVICE_INFO[id].name" :disabled="saving" @update:model-value="draft.logins[id] = $event" />
               <p v-if="loginError(id)" class="ai-card-error" role="alert">{{ loginError(id) }}</p>
             </template>
           </div>

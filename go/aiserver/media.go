@@ -149,11 +149,8 @@ func makeMedia[T, Q any, P interface {
 	if !us.allows(model) {
 		return errModelNotAllowed
 	}
-	if err := h.siteUse(r, t, use); err != nil {
-		return err
-	}
 	var out media
-	err = h.siteRun(r.Context(), t, use, func(c *Credential) error {
+	err = h.siteRun(r.Context(), t, use, model, func() error { return h.siteUse(r, t, use) }, func(c *Credential) error {
 		var err error
 		out, err = produce(v, r.Context(), h, c, in)
 		return err

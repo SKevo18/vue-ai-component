@@ -4,7 +4,7 @@ import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from "vue"
 import type { Ai, Suggestion } from "../ai";
 import type { Entry, UserEntry } from "../core/entries";
 import { useAiInstance, useElapsed } from "../ui/composables";
-import { toolLabel, usageParts } from "../ui/labels";
+import { relativeTime, toolLabel, usageParts } from "../ui/labels";
 import { markdownText } from "../ui/markdown";
 import { createNarrator } from "../ui/narrate";
 import { splitRefs, type RefPart } from "../ui/refs";
@@ -97,6 +97,11 @@ onMounted(() => scrollToEnd(true));
 const narration = createNarrator(async (text, signal) => (await ai.synthesizeSpeech(text, { signal })).blob);
 onBeforeUnmount(() => narration.stop());
 
+function narrationError(error: { message: string; retryAt?: number }): string {
+  if (!error.retryAt) return t("errors.playback", { message: error.message });
+  return t("errors.playbackRetry", { message: error.message, time: relativeTime(new Date(error.retryAt).toISOString(), ai.locale()) });
+}
+
 defineExpose({ scrollToEnd: () => scrollToEnd(true) });
 </script>
 
@@ -143,7 +148,7 @@ defineExpose({ scrollToEnd: () => scrollToEnd(true) });
               <Volume2 v-else />
             </button>
           </div>
-          <p v-if="narration.error?.id === e.id" class="ai-narrate-error" role="alert">{{ t("errors.playback", { message: narration.error.message }) }}</p>
+          <p v-if="narration.error?.id === e.id" class="ai-narrate-error" role="alert">{{ narrationError(narration.error) }}</p>
         </li>
         <li v-else-if="e.role === 'reminder'" class="ai-reminder">{{ t("reminder") }}</li>
         <li v-else-if="e.role === 'tool' && state.approval && e.status === 'awaiting' && state.approval.toolCallId === e.toolCallId">

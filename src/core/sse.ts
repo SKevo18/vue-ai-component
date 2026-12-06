@@ -74,12 +74,21 @@ export async function send(request: () => Promise<Response>, signal?: AbortSigna
     throw new AiError("network", (e as Error)?.message || "network error");
   }
   if (res.ok) return res;
-  throw toAiError(res.status, await res.text().catch(() => ""));
+  throw toAiError(res.status, await res.text().catch(() => ""), res.headers);
+}
+
+/** the end of a limit from a Retry-After header in seconds or as an HTTP date, in epoch milliseconds */
+export function retryAfter(headers: Headers | undefined, now = Date.now()): number | undefined {
+  const value = headers?.get("retry-after")?.trim();
+  if (!value) return undefined;
+  if (/^\d+(\.\d+)?$/.test(value)) return now + Number(value) * 1000;
+  const date = Date.parse(value);
+  return Number.isNaN(date) ? undefined : date;
 }
 
 const AUTH_CODES: Record<string, true> = { not_connected: true, oauth_expired: true, invalid_key: true, unauthorized: true, invalid_api_key: true };
 
-export function toAiError(status: number, body: string): AiError {
+export function toAiError(status: number, body: string, headers?: Headers): AiError {
   let message = "";
   let code: string | undefined;
   try {
@@ -95,7 +104,7 @@ export function toAiError(status: number, body: string): AiError {
   }
   message = message || `HTTP ${status}`;
   if (status === 401 || status === 403 || (code && AUTH_CODES[code])) return new AiError("auth", message, status, code);
-  if (status === 429) return new AiError("rate_limit", message, status, code);
+  if (status === 429) return new AiError("rate_limit", message, status, code, retryAfter(headers));
   if (status === 400 && /api key|unauthenticated|credential/i.test(message)) return new AiError("auth", message, status, code);
   if (status >= 500) return new AiError("server", message, status, code);
   if (status >= 400) return new AiError("bad_request", message, status, code);

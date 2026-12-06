@@ -5,11 +5,11 @@ import AiSiteSettings from "./AiSiteSettings.vue";
 
 function site(): SiteAdmin {
   return {
-    logins: { "openai-oauth": true, "openai-codex": false },
+    logins: { "google-antigravity": false, "anthropic-claude-code": false, "openai-codex": false, "openai-oauth": true },
     services: {
       "google-studio": {
         keys: [
-          { id: "3f9a1c2b7d4e5f60", label: "School", hint: "AIz...9Qk", enabled: true, source: "admin", status: { state: "ok", at: new Date().toISOString() } },
+          { id: "3f9a1c2b7d4e5f60", label: "School", hint: "AIz...9Qk", enabled: true, source: "admin", status: { state: "ok", at: new Date().toISOString(), models: { "gemini-otter-image": { until: new Date(Date.now() + 3 * 3_600_000).toISOString(), reason: "Quota exceeded for this model.", at: new Date().toISOString() }, "gemini-old": { until: new Date(Date.now() - 1000).toISOString(), at: new Date().toISOString() } } } },
           { id: "env-1a2b3c4d", label: "AI_KEYS_GOOGLE_STUDIO 1", hint: "AIz...x1Lm", enabled: true, source: "env", status: { state: "invalid", code: "API_KEY_INVALID", reason: "API key not valid." } },
         ],
         settings: { chat: { model: "gemini-otter" } },
@@ -38,6 +38,15 @@ function admin(save: (input: SiteAdminInput) => Promise<SiteAdmin> = async () =>
 const studio = (w: ReturnType<typeof mount>) => w.findAll(".ai-site-service").find((c) => c.text().includes("Google AI Studio"));
 
 describe("AiSiteSettings", () => {
+  it("lists the sign-ins in service order and shows the active model limits of a key", async () => {
+    const w = mount(AiSiteSettings, { props: { admin: admin() } });
+    await flushPromises();
+    expect(w.findAll(".ai-site-logins .ai-switch-label").map((l) => l.text())).toEqual(["ChatGPT", "ChatGPT (Codex)", "Claude Code", "Google Antigravity"]);
+    const limits = studio(w)?.findAll(".ai-key-limits li") ?? [];
+    expect(limits.map((l) => l.findAll("span").map((s) => s.text()))).toEqual([["gemini-otter-image", "usable again in 3 hours"]]);
+    w.unmount();
+  });
+
   it("saves kept keys by id without secrets and new keys with theirs", async () => {
     const client = admin();
     const w = mount(AiSiteSettings, { props: { admin: client } });
@@ -55,7 +64,7 @@ describe("AiSiteSettings", () => {
     expect(w.get(".ai-site-state").text()).toBe("Unsaved changes");
     await w.get(".ai-site-bar .ai-primary").trigger("click");
     await flushPromises();
-    expect(client.saved[0]?.logins).toEqual({ "openai-oauth": true, "openai-codex": true });
+    expect(client.saved[0]?.logins).toEqual({ "openai-oauth": true, "openai-codex": true, "anthropic-claude-code": false, "google-antigravity": false });
     expect(client.saved[0]?.services["google-studio"]).toEqual({
       keys: [
         { id: "3f9a1c2b7d4e5f60", label: "School", enabled: true },

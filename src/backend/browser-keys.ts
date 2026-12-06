@@ -2,7 +2,7 @@ import { base64 } from "../core/attachments";
 import { toAiError } from "../core/sse";
 import { AiError } from "../core/types";
 import { audioType, GEMINI_VOICES, geminiImageBody, geminiInline, geminiKind, geminiSpeechBody, openaiImage, openaiImageBody, openaiSpeechBody, openaiSpeechModels, playableAudio, type GeminiAnswer } from "../providers/media";
-import { deepMerge, judge, KEY_SERVICES, SERVICE_INFO, settingsErrors, usableKey, type KeyServiceId, type KeyStatus, type ServiceSettings, type ServiceUse } from "./services";
+import { deepMerge, judge, KEY_SERVICES, nextStatus, SERVICE_INFO, settingsErrors, usableAt, usableKey, type KeyServiceId, type KeyStatus, type ServiceSettings, type ServiceUse, type Verdict } from "./services";
 import { hasKeyPools, type AiBackend, type AiConnection, type AiModel, type BrowserKey, type BrowserPool, type ChatTransport, type ImageRequest, type KeyPools, type MediaBackend, type MediaContent, type SpeechRequest } from "./types";
 
 const ORIGINS: Record<KeyServiceId, string> = {
@@ -106,7 +106,7 @@ function withDefaults(models: AiModel[], settings: ServiceSettings, use: Service
 /** throws the vendor error of a failed answer */
 async function ok(res: Response): Promise<Response> {
   if (res.ok) return res;
-  throw toAiError(res.status, await res.text().catch(() => ""));
+  throw toAiError(res.status, await res.text().catch(() => ""), res.headers);
 }
 
 const emptyPool = (): StoredPool => ({ keys: [], settings: {} });
@@ -130,7 +130,7 @@ function parseStored(raw: string | null | undefined): Stored {
     if (!pool || typeof pool !== "object") continue;
     const keys = Array.isArray(pool.keys) ? pool.keys.filter((k): k is StoredKey => !!k && typeof k.id === "string" && typeof k.key === "string") : [];
     out[s] = {
-      keys: keys.map((k) => ({ id: k.id, label: typeof k.label === "string" ? k.label : "", key: k.key, enabled: k.enabled !== false, status: k.status?.state ? k.status : { state: "" } })),
+      keys: keys.map((k) => ({ id: k.id, label: typeof k.label === "string" ? k.label : "", key: k.key, enabled: k.enabled !== false, status: k.status && typeof k.status === "object" && typeof k.status.state === "string" ? k.status : { state: "" } })),
       settings: pool.settings && typeof pool.settings === "object" ? pool.settings : {},
     };
   }
@@ -140,8 +140,8 @@ function parseStored(raw: string | null | undefined): Stored {
 interface PoolStore {
   load(): Stored;
   update(change: (doc: Stored) => void): void;
-  /** stores the health of keys and never throws, so the request that measured it still answers */
-  record(s: KeyServiceId, health: Map<string, KeyStatus>): void;
+  /** stores the health of keys after a request for `model` and never throws, so the request still answers */
+  record(s: KeyServiceId, health: Map<string, Verdict>, model?: string): void;
   clear(): void;
 }
 
@@ -191,11 +191,15 @@ function poolStore(prefix: string, storage: () => Storage | undefined): PoolStor
   return {
     load,
     update,
-    record(s, health) {
+    record(s, health, model) {
       if (!health.size) return;
       try {
         update((doc) => {
-          for (const k of doc[s]?.keys ?? []) k.status = health.get(k.id) ?? k.status;
+          const now = Date.now();
+          for (const k of doc[s]?.keys ?? []) {
+            const verdict = health.get(k.id);
+            if (verdict) k.status = nextStatus(k.status, verdict, model, now);
+          }
         });
       } catch {
         // a browser that refuses to store the health still gets the answer
@@ -230,29 +234,29 @@ type Attempt = (key: string, base: string, settings: ServiceSettings) => Promise
 
 const origin = (s: KeyServiceId, settings: ServiceSettings) => (settings.base_url || ORIGINS[s]).replace(/\/+$/, "");
 
-function unusable(s: KeyServiceId, pool: StoredPool, now: number): AiError {
+function unusable(s: KeyServiceId, pool: StoredPool, now: number, model: string | undefined): AiError {
   const name = SERVICE_INFO[s].name;
-  const untils = pool.keys.flatMap((k) => {
-    const until = k.enabled && k.status.state === "limited" && k.status.until ? Date.parse(k.status.until) : 0;
-    return until > now ? [until] : [];
-  });
-  if (untils.length) return new AiError("rate_limit", `Every ${name} key is limited until ${new Date(Math.min(...untils)).toLocaleTimeString()}.`, 429, "keys_limited");
-  return new AiError("auth", `No usable ${name} key is saved.`, 503, "no_keys");
+  const untils = pool.keys.map((k) => usableAt(k, now, model)).filter((at) => at > now);
+  if (!untils.length) return new AiError("auth", `No usable ${name} key is saved.`, 503, "no_keys");
+  const retryAt = Math.min(...untils);
+  const what = model ? `${name} key for ${model}` : `${name} key`;
+  return new AiError("rate_limit", `Every ${what} is limited until ${new Date(retryAt).toLocaleTimeString()}.`, 429, "keys_limited", retryAt);
 }
 
 /**
- * runs a request with the usable keys of the service in round-robin order. It goes on to the next key on the answers
- * of the health table and returns the first answer that is not one of them, else the last vendor answer.
+ * runs a request for `model` with the usable keys of the service in round-robin order. It goes on to the next key on
+ * the answers of the health table and returns the first answer that is not one of them, else the last vendor answer.
+ * A limited answer carries the computed end of the limit as Retry-After.
  */
-async function balance(ctx: Ctx, s: KeyServiceId, run: Attempt, signal?: AbortSignal): Promise<Response> {
+async function balance(ctx: Ctx, s: KeyServiceId, run: Attempt, signal?: AbortSignal, model?: string): Promise<Response> {
   const pool = ctx.store.load()[s] ?? emptyPool();
   const now = Date.now();
-  const usable = pool.keys.filter((k) => usableKey(k, now));
-  if (!usable.length) throw unusable(s, pool, now);
+  const usable = pool.keys.filter((k) => usableKey(k, now, model));
+  if (!usable.length) throw unusable(s, pool, now, model);
   const start = (ctx.counters.get(s) ?? 0) % usable.length;
   ctx.counters.set(s, start + 1);
   const base = origin(s, pool.settings);
-  const health = new Map<string, KeyStatus>();
+  const health = new Map<string, Verdict>();
   let last: Response | null = null;
   let failure: unknown = null;
   try {
@@ -266,18 +270,20 @@ async function balance(ctx: Ctx, s: KeyServiceId, run: Attempt, signal?: AbortSi
         continue;
       }
       if (res.ok) {
-        health.set(key.id, { state: "ok", at: new Date().toISOString() });
+        health.set(key.id, { kind: "ok" });
         return res;
       }
       const body = await res.text().catch(() => "");
-      const verdict = judge(res.status, res.headers, body, Date.now());
-      const copy = new Response(body, { status: res.status, statusText: res.statusText, headers: res.headers });
+      const verdict = judge(res.status, res.headers, body, Date.now(), model);
+      const headers = new Headers(res.headers);
+      if (verdict.kind === "limited") headers.set("Retry-After", String(Math.max(0, Math.ceil((verdict.until - Date.now()) / 1000))));
+      const copy = new Response(body, { status: res.status, statusText: res.statusText, headers });
       if (verdict.kind === "answer") return copy;
-      if (verdict.kind === "invalid" || verdict.kind === "limited") health.set(key.id, verdict.status);
+      health.set(key.id, verdict);
       last = copy;
     }
   } finally {
-    ctx.store.record(s, health);
+    ctx.store.record(s, health, model);
   }
   if (last) return last;
   throw new AiError("network", (failure as Error)?.message || "network error");
@@ -303,10 +309,10 @@ async function generateImage(ctx: Ctx, s: KeyServiceId, request: ImageRequest, s
   const req = { ...request, model: request.model || use?.model || "" };
   if (!req.model) throw new AiError("bad_request", "No image model is chosen.");
   if (s === "openai-platform") {
-    const res = await ok(await balance(ctx, s, post(ctx, s, "/v1/images/generations", deepMerge(openaiImageBody(req), use?.body), signal), signal));
+    const res = await ok(await balance(ctx, s, post(ctx, s, "/v1/images/generations", deepMerge(openaiImageBody(req), use?.body), signal), signal, req.model));
     return openaiImage(await res.json());
   }
-  const res = await ok(await balance(ctx, s, post(ctx, s, generateContent(req.model), deepMerge(geminiImageBody(req), use?.body), signal), signal));
+  const res = await ok(await balance(ctx, s, post(ctx, s, generateContent(req.model), deepMerge(geminiImageBody(req), use?.body), signal), signal, req.model));
   const answer: GeminiAnswer = await res.json();
   return geminiInline(answer, "image");
 }
@@ -318,10 +324,10 @@ async function synthesizeSpeech(ctx: Ctx, s: KeyServiceId, request: SpeechReques
   const req: SpeechRequest = { ...request, model: request.model || use?.model || "", ...(voice && { voice }) };
   if (!req.model) throw new AiError("bad_request", "No speech model is chosen.");
   if (s === "openai-platform") {
-    const res = await ok(await balance(ctx, s, post(ctx, s, "/v1/audio/speech", deepMerge(openaiSpeechBody(req), use?.body), signal), signal));
+    const res = await ok(await balance(ctx, s, post(ctx, s, "/v1/audio/speech", deepMerge(openaiSpeechBody(req), use?.body), signal), signal, req.model));
     return { data: await base64(await res.blob()), mimeType: audioType(req.format) };
   }
-  const res = await ok(await balance(ctx, s, post(ctx, s, generateContent(req.model), deepMerge(geminiSpeechBody(req), use?.body), signal), signal));
+  const res = await ok(await balance(ctx, s, post(ctx, s, generateContent(req.model), deepMerge(geminiSpeechBody(req), use?.body), signal), signal, req.model));
   const answer: GeminiAnswer = await res.json();
   return playableAudio(geminiInline(answer, "audio"));
 }
@@ -351,8 +357,8 @@ async function addKey(ctx: Ctx, s: KeyServiceId, secret: string, label: string):
   }
   const body = res.ok ? "" : await res.text().catch(() => "");
   const verdict = judge(res.status, res.headers, body, Date.now());
-  if (verdict.kind !== "ok" && verdict.kind !== "limited") throw toAiError(res.status, body);
-  const stored: StoredKey = { id: newId(), label: label.trim(), key, enabled: true, status: verdict.status };
+  if (verdict.kind !== "ok" && verdict.kind !== "limited") throw toAiError(res.status, body, res.headers);
+  const stored: StoredKey = { id: newId(), label: label.trim(), key, enabled: true, status: nextStatus({ state: "" }, verdict, undefined, Date.now()) };
   ctx.store.update((doc) => (doc[s] ??= emptyPool()).keys.push(stored));
   return { id: stored.id, label: stored.label, hint: mask(key), enabled: true, status: stored.status };
 }
@@ -360,19 +366,21 @@ async function addKey(ctx: Ctx, s: KeyServiceId, secret: string, label: string):
 async function checkKeys(ctx: Ctx, s: KeyServiceId): Promise<BrowserPool> {
   const pool = ctx.store.load()[s] ?? emptyPool();
   const base = origin(s, pool.settings);
-  const health = new Map<string, KeyStatus>();
+  const health = new Map<string, Verdict>();
   await Promise.all(
     pool.keys
       .filter((k) => k.enabled)
       .map(async (k) => {
         const res = await fetchModels(ctx, s, k.key, base).catch(() => null);
-        if (!res) return;
-        const verdict = judge(res.status, res.headers, res.ok ? "" : await res.text().catch(() => ""), Date.now());
-        if (verdict.kind === "ok" || verdict.kind === "invalid" || verdict.kind === "limited") health.set(k.id, verdict.status);
+        if (res) health.set(k.id, judge(res.status, res.headers, res.ok ? "" : await res.text().catch(() => ""), Date.now()));
       }),
   );
   ctx.store.update((doc) => {
-    for (const k of doc[s]?.keys ?? []) k.status = health.get(k.id) ?? k.status;
+    const now = Date.now();
+    for (const k of doc[s]?.keys ?? []) {
+      const verdict = health.get(k.id);
+      if (verdict) k.status = nextStatus(k.status, verdict, undefined, now);
+    }
   });
   return masked(ctx.store.load()[s]);
 }
@@ -444,7 +452,7 @@ export function createBrowserKeys(options: BrowserKeysOptions = {}): BrowserKeys
     /** fails over on the HTTP status only, before any body streams */
     transport(id): ChatTransport {
       const s = keyService(id);
-      return ({ model, body }, signal) => balance(ctx, s, chatAttempt(ctx, s, model, body, signal), signal);
+      return ({ model, body }, signal) => balance(ctx, s, chatAttempt(ctx, s, model, body, signal), signal, model || store.load()[s]?.settings.chat?.model || undefined);
     },
   };
 }

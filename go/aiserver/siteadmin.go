@@ -152,7 +152,7 @@ func (h *Handler) adminCheck(w http.ResponseWriter, r *http.Request) error {
 		return err
 	}
 	base := d.settings(svc).BaseURL
-	statuses := map[string]keyStatus{}
+	changes := map[string]func(*keyStatus){}
 	for _, k := range d.pool(svc, h.cfg.EnvKeys[svc]) {
 		if !k.enabled {
 			continue
@@ -161,15 +161,15 @@ func (h *Handler) adminCheck(w http.ResponseWriter, r *http.Request) error {
 		if ctx.Err() != nil {
 			return ctx.Err()
 		}
-		if _, st := judge(err, keyStatus{}, time.Now()); st != nil {
-			statuses[k.id] = *st
+		if _, change := judge(err, keyStatus{}, "", time.Now()); change != nil {
+			changes[k.id] = change
 		}
 	}
-	if len(statuses) > 0 {
+	if len(changes) > 0 {
 		d, err = h.updateSite(ctx, func(d *siteDoc) error {
 			s := d.service(svc)
-			for id, st := range statuses {
-				s.setStatus(id, st)
+			for id, change := range changes {
+				s.changeStatus(id, change)
 			}
 			return nil
 		})

@@ -86,13 +86,16 @@ export class AiError extends Error {
   kind: AiErrorKind;
   status?: number;
   code?: string;
+  /** when a rate limit ends, in epoch milliseconds, when the answer said */
+  retryAt?: number;
 
-  constructor(kind: AiErrorKind, message: string, status?: number, code?: string) {
+  constructor(kind: AiErrorKind, message: string, status?: number, code?: string, retryAt?: number) {
     super(message);
     this.name = "AiError";
     this.kind = kind;
     this.status = status;
     this.code = code;
+    if (retryAt !== undefined) this.retryAt = retryAt;
   }
 }
 

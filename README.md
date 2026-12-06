@@ -90,11 +90,11 @@ Requests take the usable keys of a service in turn. A key is skipped while it is
 |---|---|---|
 | 2xx | `ok` | answer |
 | 401, 402, 403, or a 400 that says the key is invalid (Gemini `API_KEY_INVALID`) | `invalid` with the vendor's code and reason, until the key is switched back on or checked | next key |
-| 429 or `insufficient_quota` | `limited` until Retry-After, else for 10 minutes | next key |
+| 429 | limited for the requested model in `status.models[model]`, until Retry-After, else Google's RetryInfo delay, else for 10 minutes. The whole key is `limited` for `insufficient_quota` and for requests without a model | next key |
 | 5xx or a network error | unchanged | next key |
 | any other 4xx | unchanged | answered as is |
 
-Chat fails over on the HTTP status only, before the answer streams. When every key failed, the last vendor answer comes back. Without a usable key the request fails with `no_keys`, and with only limited keys with `keys_limited`.
+Chat fails over on the HTTP status only, before the answer streams. When every key failed, the last vendor answer comes back. Without a usable key the request fails with `no_keys`, and with only limited keys with `keys_limited`. Rate limit errors have `retryAt` (epoch milliseconds) when the end of the limit is known, from the pool or from a server's Retry-After. Model lists ignore model limits, and a 2xx clears the limit of its model. The settings show each key's active model limits under it.
 
 Next to the `AiBackend` methods it has `pools()` (secrets masked as `hint`), `addKey(service, secret, label?)` (checks the key by listing models and keeps it when the vendor answers with a limit too), `updateKey(service, id, { label?, enabled? })`, `removeKey(service, id)`, `saveSettings(service, settings)`, `checkKeys(service)` and `clearBrowserKeys()`. `mergeBackends` passes them on, so `AiSettings` finds them on a merged backend.
 

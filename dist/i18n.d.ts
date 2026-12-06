@@ -181,6 +181,7 @@ export declare const en: {
         invalid: string;
         limited: string;
         limitEnded: string;
+        modelLimited: string;
         env: string;
         pending: string;
         check: string;
@@ -239,6 +240,7 @@ export declare const en: {
         storage: string;
         rejectedKey: string;
         playback: string;
+        playbackRetry: string;
         auth: string;
         rate_limit: string;
         network: string;

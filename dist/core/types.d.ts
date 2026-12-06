@@ -84,6 +84,8 @@ export declare class AiError extends Error {
     kind: AiErrorKind;
     status?: number;
     code?: string;
-    constructor(kind: AiErrorKind, message: string, status?: number, code?: string);
+    /** when a rate limit ends, in epoch milliseconds, when the answer said */
+    retryAt?: number;
+    constructor(kind: AiErrorKind, message: string, status?: number, code?: string, retryAt?: number);
 }
 export declare function errorText(e: unknown): string;

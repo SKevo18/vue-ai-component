@@ -32,6 +32,12 @@
 // pool. A service without images or speech answers the media routes with 404 not_supported. Images come from the
 // Codex and Sign in with ChatGPT plans and from OpenAI and Gemini keys, speech from OpenAI and Gemini keys. Gemini
 // speech arrives as PCM and is answered as WAV.
+//
+// A site request picks keys round robin among those usable for it and fails over to the next key when the vendor
+// refuses the key or does not answer. A 401, 402 or 403 marks a key invalid. A 429 limits the requested model on that
+// key until the vendor's Retry-After or Google's RetryInfo delay, else for ten minutes, and other models keep using
+// the key. OpenAI's insufficient_quota and a 429 of a request without a model limit the whole key. When every usable
+// key waits, the handler answers 429 keys_limited with a Retry-After header.
 package aiserver
 
 import (
@@ -43,6 +49,7 @@ import (
 	"log/slog"
 	"net/http"
 	"slices"
+	"strconv"
 	"strings"
 	"sync/atomic"
 	"time"
@@ -100,8 +107,8 @@ type Config struct {
 	Admin func(r *http.Request, user string) (bool, error)
 	// SiteAllowed reports whether the user may use a key service's site keys. Nil allows every signed-in user.
 	SiteAllowed func(r *http.Request, user, service string) (bool, error)
-	// SiteUse is called once before each site request that makes something (not model lists), for example to count a
-	// daily limit. Its error is written as is.
+	// SiteUse is called once per site request that makes something (not model lists), after the pool has a key usable
+	// for it and before the first vendor call, for example to count a daily limit. Its error is written as is.
 	SiteUse func(r *http.Request, user, service, use string) error
 	// BaseURLs overrides vendor origins by name: openai, anthropic, gemini, codex.issuer, codex.api, chatgpt.issuer,
 	// chatgpt.api, claude.auth, claude.api, google.auth, google.token, google.api, antigravity.api. A key service's
@@ -181,6 +188,9 @@ func New(cfg Config) *Handler {
 		method, path, _ := strings.Cut(pattern, " ")
 		h.mux.HandleFunc(method+" "+cfg.Prefix+path, func(w http.ResponseWriter, r *http.Request) {
 			if err := fn(w, r); err != nil {
+				if e, ok := errors.AsType[*Error](err); ok && e.retryAfter > 0 {
+					w.Header().Set("Retry-After", strconv.Itoa(e.retryAfter))
+				}
 				h.cfg.WriteError(w, r, err)
 			}
 		})

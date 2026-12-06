@@ -1,5 +1,5 @@
 import { reactive } from "vue";
-import { errorText } from "../core/types";
+import { AiError, errorText } from "../core/types";
 
 export const CHUNK_CHARS = 3000;
 
@@ -54,7 +54,8 @@ export interface Narrator {
   readonly playing: string | null;
   /** the first chunk is still being made */
   readonly loading: boolean;
-  readonly error: { id: string; message: string } | null;
+  /** the failure of the last reading, with the end of a rate limit when the answer named one */
+  readonly error: { id: string; message: string; retryAt?: number } | null;
   /** starts reading the text as the message `id`, or stops when that message is playing */
   toggle(id: string, text: string): void;
   stop(): void;
@@ -138,7 +139,9 @@ export function createNarrator(synthesize: Synthesize, play: Play = playBlob): N
       state.error = null;
       run(id, chunks, own.signal)
         .catch((e: unknown) => {
-          if (!own.signal.aborted) state.error = { id, message: errorText(e) };
+          if (own.signal.aborted) return;
+          const retryAt = e instanceof AiError && e.kind === "rate_limit" ? e.retryAt : undefined;
+          state.error = { id, message: errorText(e), ...(retryAt && { retryAt }) };
         })
         .finally(() => {
           if (controller === own) stop();

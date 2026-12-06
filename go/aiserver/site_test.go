@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"reflect"
+	"strconv"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -81,6 +82,11 @@ type keyView struct {
 		Reason string    `json:"reason"`
 		At     time.Time `json:"at"`
 		Until  time.Time `json:"until"`
+		Models map[string]struct {
+			Until  time.Time `json:"until"`
+			Code   string    `json:"code"`
+			Reason string    `json:"reason"`
+		} `json:"models"`
 	} `json:"status"`
 }
 
@@ -251,12 +257,13 @@ func TestSiteVendors(t *testing.T) {
 	e.expect(e.call("alice", http.MethodPost, "/openai-platform/chat", `{"pad":"`+strings.Repeat("x", 8<<20)+`"}`), http.StatusRequestEntityTooLarge, "payload_too_large", "oversized body")
 	e.expect(e.call("", http.MethodGet, "/openai-platform/models", ""), http.StatusUnauthorized, "unauthorized", "anonymous")
 
-	// the fake answers 429 without Retry-After, the only key waits ten minutes
+	// the fake answers 429 without a retry time, the model waits ten minutes on the only key
 	e.expect(e.call("alice", http.MethodPost, "/anthropic-claude-platform/chat", `{"model":"fail","messages":[]}`), http.StatusTooManyRequests, "rate_limit_error", "the last vendor answer")
-	e.expect(e.call("alice", http.MethodPost, "/anthropic-claude-platform/chat", `{"model":"claude-new","messages":[]}`), http.StatusTooManyRequests, "keys_limited", "every key limited")
-	if until := e.key(aiserver.AnthropicPlatform, "k1").Status.Until; time.Until(until) < 9*time.Minute || time.Until(until) > 10*time.Minute {
+	e.expect(e.call("alice", http.MethodPost, "/anthropic-claude-platform/chat", `{"model":"fail","messages":[]}`), http.StatusTooManyRequests, "keys_limited", "the model limited on every key")
+	if until := e.key(aiserver.AnthropicPlatform, "k1").Status.Models["fail"].Until; time.Until(until) < 9*time.Minute || time.Until(until) > 10*time.Minute {
 		t.Fatalf("limited until %v", until)
 	}
+	e.expect(e.call("alice", http.MethodPost, "/anthropic-claude-platform/chat", `{"model":"claude-new","messages":[]}`), http.StatusOK, "foo", "another model on the same key")
 }
 
 func TestSiteRoundRobin(t *testing.T) {
@@ -354,17 +361,80 @@ func TestSiteRateLimit(t *testing.T) {
 	})
 	e := newSiteEnv(t, keysDoc(aiserver.OpenAIPlatform, "sk-otter-1"), nil, f.urls())
 	start := time.Now()
-	e.expect(e.call("alice", http.MethodPost, "/openai-platform/chat", otterChat), http.StatusTooManyRequests, "slow down", "the vendor's 429")
-	e.expect(e.call("alice", http.MethodPost, "/openai-platform/chat", otterChat), http.StatusTooManyRequests, "keys_limited", "waiting out Retry-After")
+	rec := e.call("alice", http.MethodPost, "/openai-platform/chat", otterChat)
+	e.expect(rec, http.StatusTooManyRequests, "slow down", "the vendor's 429")
+	if rec.Header().Get("Retry-After") != "1" {
+		t.Fatalf("passthrough Retry-After = %q", rec.Header().Get("Retry-After"))
+	}
+	rec = e.call("alice", http.MethodPost, "/openai-platform/chat", otterChat)
+	e.expect(rec, http.StatusTooManyRequests, "keys_limited", "waiting out Retry-After")
+	if rec.Header().Get("Retry-After") != "1" {
+		t.Fatalf("keys_limited Retry-After = %q", rec.Header().Get("Retry-After"))
+	}
 	st := e.key(aiserver.OpenAIPlatform, "k1").Status
-	if st.State != "limited" || st.Code != "rate_limit_exceeded" || st.Until.Before(start.Truncate(time.Second)) || st.Until.After(start.Add(2*time.Second)) {
+	limit := st.Models["gpt-otter"]
+	if st.State != "" || limit.Code != "rate_limit_exceeded" || limit.Until.Before(start.Truncate(time.Second)) || limit.Until.After(start.Add(2*time.Second)) {
 		t.Fatalf("limited status = %+v", st)
 	}
-	time.Sleep(time.Until(st.Until) + 50*time.Millisecond)
+	time.Sleep(time.Until(limit.Until) + 50*time.Millisecond)
 	e.expect(e.call("alice", http.MethodPost, "/openai-platform/chat", otterChat), http.StatusOK, `"key":"sk-otter-1"`, "back after Retry-After")
-	if st := e.key(aiserver.OpenAIPlatform, "k1").Status; st.State != "ok" {
+	if st := e.key(aiserver.OpenAIPlatform, "k1").Status; st.State != "ok" || st.Models != nil {
 		t.Fatalf("status after the limit = %+v", st)
 	}
+}
+
+// A free-tier Gemini key without image quota keeps serving chat while the image model waits out Google's retryDelay.
+func TestSiteModelLimits(t *testing.T) {
+	const quota = `{"error":{"code":429,"status":"RESOURCE_EXHAUSTED","message":"You exceeded your current quota.","details":[` +
+		`{"@type":"type.googleapis.com/google.rpc.QuotaFailure","violations":[{"quotaId":"GenerateRequestsPerMinutePerProjectPerModel-FreeTier","quotaDimensions":{"model":"gemini-otter-image"}}]},` +
+		`{"@type":"type.googleapis.com/google.rpc.RetryInfo","retryDelay":"5201s"}]}}`
+	f := newFakeVendor(t)
+	f.setScript(func(_ string, body []byte) *answer {
+		if bytes.Contains(body, []byte(`"IMAGE"`)) {
+			return refusal(429, quota)
+		}
+		return nil
+	})
+	uses := 0
+	e := newSiteEnv(t, keysDoc(aiserver.GoogleStudio, "AIza-otter-1"), func(c *aiserver.Config) {
+		c.SiteUse = func(*http.Request, string, string, string) error {
+			uses++
+			return nil
+		}
+	}, f.urls())
+	start := time.Now()
+	image := `{"model":"gemini-otter-image","prompt":"an otter"}`
+	e.expect(e.call("alice", http.MethodPost, "/google-studio/images", image), http.StatusTooManyRequests, "RESOURCE_EXHAUSTED", "the vendor's 429")
+	st := e.key(aiserver.GoogleStudio, "k1").Status
+	if until := st.Models["gemini-otter-image"].Until; st.State != "" || until.Before(start.Add(5200*time.Second)) || until.After(start.Add(5202*time.Second)) {
+		t.Fatalf("status after the image 429 = %+v", st)
+	}
+
+	e.expect(e.call("alice", http.MethodPost, "/google-studio/chat", `{"model":"gemini-otter","contents":[]}`), http.StatusOK, "AIza-otter-1", "chat on the same key")
+	e.expect(e.call("alice", http.MethodGet, "/google-studio/image-models", ""), http.StatusOK, "models", "model lists ignore model limits")
+	asked, usesBefore := len(f.used()), uses
+	rec := e.call("alice", http.MethodPost, "/google-studio/images", image)
+	e.expect(rec, http.StatusTooManyRequests, "keys_limited", "the image model on every key")
+	e.expect(rec, http.StatusTooManyRequests, "gemini-otter-image", "the message names the model")
+	if ra, _ := strconv.Atoi(rec.Header().Get("Retry-After")); ra < 5195 || ra > 5202 {
+		t.Fatalf("Retry-After = %q", rec.Header().Get("Retry-After"))
+	}
+	if len(f.used()) != asked || uses != usesBefore {
+		t.Fatalf("a limited request reached the vendor or SiteUse: %d vendor calls, %d SiteUse calls", len(f.used())-asked, uses-usesBefore)
+	}
+}
+
+func TestSiteQuotaSpent(t *testing.T) {
+	f := newFakeVendor(t)
+	f.setScript(func(string, []byte) *answer {
+		return refusal(429, `{"error":{"code":"insufficient_quota","message":"You exceeded your current quota."}}`)
+	})
+	e := newSiteEnv(t, keysDoc(aiserver.OpenAIPlatform, "sk-otter-1"), nil, f.urls())
+	e.expect(e.call("alice", http.MethodPost, "/openai-platform/chat", otterChat), http.StatusTooManyRequests, "insufficient_quota", "the vendor's 429")
+	if st := e.key(aiserver.OpenAIPlatform, "k1").Status; st.State != "limited" || st.Code != "insufficient_quota" || st.Models != nil {
+		t.Fatalf("status = %+v", st)
+	}
+	e.expect(e.call("alice", http.MethodPost, "/openai-platform/chat", `{"model":"gpt-badger","input":"hi"}`), http.StatusTooManyRequests, "keys_limited", "every model waits")
 }
 
 func TestSiteSettings(t *testing.T) {

@@ -9,9 +9,11 @@ export interface Narrator {
     readonly playing: string | null;
     /** the first chunk is still being made */
     readonly loading: boolean;
+    /** the failure of the last reading, with the end of a rate limit when the answer named one */
     readonly error: {
         id: string;
         message: string;
+        retryAt?: number;
     } | null;
     /** starts reading the text as the message `id`, or stops when that message is playing */
     toggle(id: string, text: string): void;

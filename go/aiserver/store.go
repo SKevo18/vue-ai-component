@@ -66,6 +66,8 @@ type Error struct {
 	Code    string
 	Message string
 	Fields  map[string]string
+	// retryAfter is the Retry-After header in seconds the handler sets before WriteError, 0 for none.
+	retryAfter int
 }
 
 func (e *Error) Error() string { return strconv.Itoa(e.Status) + " " + e.Code + ": " + e.Message }

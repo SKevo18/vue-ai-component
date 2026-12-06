@@ -3,7 +3,9 @@ package aiserver
 import (
 	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
+	"math"
 	"net/http"
 	"strconv"
 	"strings"
@@ -12,7 +14,7 @@ import (
 )
 
 const (
-	// limitedFor is how long a 429 without a usable Retry-After benches a key.
+	// limitedFor is how long a 429 without a usable retry time benches a key or model.
 	limitedFor = 10 * time.Minute
 	// okEvery is how often a 2xx refreshes the stored time of a key that is already ok.
 	okEvery = time.Minute
@@ -26,22 +28,41 @@ var (
 // keyRejections are the texts of a 400 that refuses the key itself, as Gemini answers an invalid or expired key.
 var keyRejections = [][]byte{[]byte("API_KEY_INVALID"), []byte("API key not valid"), []byte("API key expired")}
 
-// judge reads the outcome of a site attempt. It reports whether the next key gets a turn and returns the key's new
-// status, nil when it stays.
-func judge(err error, prev keyStatus, now time.Time) (bool, *keyStatus) {
+// judge reads the outcome of a site attempt for model, empty when the request names none. It reports whether the
+// next key gets a turn and returns the change of the key's status, nil when it stays. A 429 limits only the model,
+// unless the request names none or the vendor reports the key's quota as spent.
+func judge(err error, prev keyStatus, model string, now time.Time) (bool, func(*keyStatus)) {
 	now = now.UTC().Truncate(time.Second)
 	if err == nil {
-		if prev.State == stateOK && now.Sub(prev.At) < okEvery {
+		_, modelLimited := prev.Models[model]
+		if prev.State == stateOK && now.Sub(prev.At) < okEvery && !modelLimited {
 			return false, nil
 		}
-		return false, &keyStatus{State: stateOK, At: now}
+		return false, func(s *keyStatus) {
+			*s = keyStatus{State: stateOK, At: now, Models: s.Models}
+			delete(s.Models, model)
+		}
 	}
 	if ge, ok := errors.AsType[*grantError](err); ok {
+		code, reason := keyCode(ge), keyReason(ge)
 		switch {
-		case ge.status == http.StatusTooManyRequests || ge.code == "insufficient_quota":
-			return true, &keyStatus{State: stateLimited, Code: keyCode(ge), Reason: keyReason(ge), At: now, Until: retryAt(ge.header, now)}
+		case ge.code == "insufficient_quota" || ge.status == http.StatusTooManyRequests && model == "":
+			until := retryAt(ge, now)
+			return true, func(s *keyStatus) {
+				*s = keyStatus{State: stateLimited, Code: code, Reason: reason, At: now, Until: until, Models: s.Models}
+			}
+		case ge.status == http.StatusTooManyRequests:
+			limit := modelLimit{Until: retryAt(ge, now), Code: code, Reason: reason, At: now}
+			return true, func(s *keyStatus) {
+				if s.Models == nil {
+					s.Models = map[string]modelLimit{}
+				}
+				s.Models[model] = limit
+			}
 		case ge.status == http.StatusUnauthorized || ge.status == http.StatusPaymentRequired || ge.status == http.StatusForbidden || ge.status == http.StatusBadRequest && keyRejected(ge.body):
-			return true, &keyStatus{State: stateInvalid, Code: keyCode(ge), Reason: keyReason(ge), At: now}
+			return true, func(s *keyStatus) {
+				*s = keyStatus{State: stateInvalid, Code: code, Reason: reason, At: now, Models: s.Models}
+			}
 		case ge.status >= 500:
 			return true, nil
 		}
@@ -85,14 +106,32 @@ func keyReason(ge *grantError) string {
 	return msg
 }
 
-// retryAt is when a rate-limited key may try again, from Retry-After in seconds or as an HTTP date.
-func retryAt(header http.Header, now time.Time) time.Time {
-	v := strings.TrimSpace(header.Get("Retry-After"))
+// retryAt is when a rate-limited key may try again. Retry-After in seconds or as an HTTP date comes first, then
+// the retryDelay of Google's RetryInfo error detail, else limitedFor.
+func retryAt(ge *grantError, now time.Time) time.Time {
+	v := strings.TrimSpace(ge.header.Get("Retry-After"))
 	if secs, err := strconv.Atoi(v); err == nil && secs >= 0 {
 		return now.Add(time.Duration(secs) * time.Second)
 	}
 	if t, err := http.ParseTime(v); err == nil {
 		return t.UTC()
+	}
+	var env struct {
+		Error struct {
+			Details []struct {
+				Type       string `json:"@type"`
+				RetryDelay string `json:"retryDelay"`
+			} `json:"details"`
+		} `json:"error"`
+	}
+	if json.Unmarshal(ge.body, &env) == nil {
+		for _, d := range env.Error.Details {
+			if strings.HasSuffix(d.Type, "google.rpc.RetryInfo") {
+				if delay, err := time.ParseDuration(d.RetryDelay); err == nil && delay >= 0 {
+					return now.Add(delay)
+				}
+			}
+		}
 	}
 	return now.Add(limitedFor)
 }
@@ -105,30 +144,46 @@ func (h *Handler) siteUse(r *http.Request, t *target, use string) error {
 	return h.cfg.SiteUse(r, t.user, t.service, use)
 }
 
-// siteRun calls try with the usable keys of the target's pool in round-robin order and records each key's health.
-// try returns nil on a 2xx, a *grantError for the vendor's refusal or errUpstream when the vendor did not answer. A
-// refusal that is not the key's fault ends the run with it. Otherwise the next key gets its turn, and when every key
-// failed the last failure is returned.
-func (h *Handler) siteRun(ctx context.Context, t *target, use string, try func(c *Credential) error) error {
+// errKeysLimited is the 429 of a pool whose usable keys all wait out a rate limit until until.
+func errKeysLimited(model string, until, now time.Time) *Error {
+	what := "this service"
+	if model != "" {
+		what = "this service for " + model
+	}
+	wait := int(math.Ceil(until.Sub(now).Seconds()))
+	return &Error{Status: http.StatusTooManyRequests, Code: "keys_limited", Message: "Every site key of " + what + " is rate limited until " + until.UTC().Format(time.RFC3339) + ".", retryAfter: max(wait, 1)}
+}
+
+// siteRun calls try with the keys of the target's pool usable for model in round-robin order and records each key's
+// health. An empty model, as model lists send, ignores the limits of single models. before runs once when the pool
+// has a usable key, ahead of the first attempt, and its error ends the run. try returns nil on a 2xx, a *grantError
+// for the vendor's refusal or errUpstream when the vendor did not answer. A refusal that is not the key's fault ends
+// the run with it. Otherwise the next key gets its turn, and when every key failed the last failure is returned.
+func (h *Handler) siteRun(ctx context.Context, t *target, use, model string, before func() error, try func(c *Credential) error) error {
 	now := time.Now()
 	var usable []poolKey
 	var retry time.Time
 	for _, k := range t.site.pool(t.service, h.cfg.EnvKeys[t.service]) {
-		switch {
-		case !k.enabled || k.status.State == stateInvalid:
-		case k.status.limited(now):
-			if retry.IsZero() || k.status.Until.Before(retry) {
-				retry = k.status.Until
-			}
-		default:
+		if !k.enabled || k.status.State == stateInvalid {
+			continue
+		}
+		until, limited := k.status.blockedUntil(model, now)
+		if !limited {
 			usable = append(usable, k)
+		} else if retry.IsZero() || until.Before(retry) {
+			retry = until
 		}
 	}
 	if len(usable) == 0 {
 		if !retry.IsZero() {
-			return &Error{Status: http.StatusTooManyRequests, Code: "keys_limited", Message: "Every site key of this service is rate limited until " + retry.UTC().Format(time.RFC3339) + "."}
+			return errKeysLimited(model, retry, now)
 		}
 		return errNoKeys
+	}
+	if before != nil {
+		if err := before(); err != nil {
+			return err
+		}
 	}
 	set := t.site.settings(t.service)
 	start := int((h.site.turns[t.service].Add(1) - 1) % uint64(len(usable)))
@@ -136,9 +191,9 @@ func (h *Handler) siteRun(ctx context.Context, t *target, use string, try func(c
 	for i := range usable {
 		k := usable[(start+i)%len(usable)]
 		err = try(&Credential{key: k.secret, base: set.BaseURL, body: set.use(use).Body})
-		next, st := judge(err, k.status, time.Now())
-		if st != nil {
-			h.recordHealth(ctx, t.service, map[string]keyStatus{k.id: *st})
+		next, change := judge(err, k.status, model, time.Now())
+		if change != nil {
+			h.recordHealth(ctx, t.service, map[string]func(*keyStatus){k.id: change})
 		}
 		if !next {
 			return err
@@ -147,12 +202,12 @@ func (h *Handler) siteRun(ctx context.Context, t *target, use string, try func(c
 	return err
 }
 
-// recordHealth saves new key statuses. A failed save is logged, the request goes on.
-func (h *Handler) recordHealth(ctx context.Context, svc string, statuses map[string]keyStatus) {
+// recordHealth applies status changes to the stored keys. A failed save is logged, the request goes on.
+func (h *Handler) recordHealth(ctx context.Context, svc string, changes map[string]func(*keyStatus)) {
 	_, err := h.updateSite(context.WithoutCancel(ctx), func(d *siteDoc) error {
 		s := d.service(svc)
-		for id, st := range statuses {
-			s.setStatus(id, st)
+		for id, change := range changes {
+			s.changeStatus(id, change)
 		}
 		return nil
 	})
@@ -179,7 +234,7 @@ func (h *Handler) siteModels(ctx context.Context, t *target, use string, raw boo
 		}
 	} else {
 		ls := lister(t.vendor, use)
-		err := h.siteRun(ctx, t, use, func(c *Credential) error {
+		err := h.siteRun(ctx, t, use, "", nil, func(c *Credential) error {
 			var err error
 			list, err = ls(ctx, h, c)
 			return err

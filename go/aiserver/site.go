@@ -12,6 +12,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"slices"
 	"strconv"
 	"strings"
@@ -73,18 +74,44 @@ const (
 	stateLimited = "limited"
 )
 
-// keyStatus is the health of a site key.
+// keyStatus is the health of a site key. Models holds the rate limits of single models, which leave the key's state
+// as it is.
 type keyStatus struct {
-	State  string    `json:"state"`
-	Code   string    `json:"code,omitempty"`
-	Reason string    `json:"reason,omitempty"`
-	At     time.Time `json:"at,omitzero"`
-	Until  time.Time `json:"until,omitzero"`
+	State  string                `json:"state"`
+	Code   string                `json:"code,omitempty"`
+	Reason string                `json:"reason,omitempty"`
+	At     time.Time             `json:"at,omitzero"`
+	Until  time.Time             `json:"until,omitzero"`
+	Models map[string]modelLimit `json:"models,omitempty"`
 }
 
-// limited reports whether the key waits out a rate limit at now.
-func (s keyStatus) limited(now time.Time) bool {
-	return s.State == stateLimited && s.Until.After(now)
+// modelLimit is a 429 of one model on one key.
+type modelLimit struct {
+	Until  time.Time `json:"until"`
+	Code   string    `json:"code,omitempty"`
+	Reason string    `json:"reason,omitempty"`
+	At     time.Time `json:"at"`
+}
+
+// blockedUntil reports whether the key waits out a rate limit of its own or of model at now, and until when. An
+// empty model asks for the key's own limit only.
+func (s keyStatus) blockedUntil(model string, now time.Time) (time.Time, bool) {
+	var until time.Time
+	if s.State == stateLimited && s.Until.After(now) {
+		until = s.Until
+	}
+	if l, ok := s.Models[model]; ok && model != "" && l.Until.After(now) && l.Until.After(until) {
+		until = l.Until
+	}
+	return until, !until.IsZero()
+}
+
+// prune drops the model limits that ran out by now.
+func (s *keyStatus) prune(now time.Time) {
+	maps.DeleteFunc(s.Models, func(_ string, l modelLimit) bool { return !l.Until.After(now) })
+	if len(s.Models) == 0 {
+		s.Models = nil
+	}
 }
 
 // useSettings are the settings of one use of a service.
@@ -196,16 +223,16 @@ func (s *siteService) env(id string) *envState {
 	return e
 }
 
-// setStatus records the health of the admin or env key with the id.
-func (s *siteService) setStatus(id string, st keyStatus) {
+// changeStatus applies a change to the health of the admin or env key with the id.
+func (s *siteService) changeStatus(id string, change func(*keyStatus)) {
 	for _, k := range s.Keys {
 		if k.ID == id {
-			k.Status = st
+			change(&k.Status)
 			return
 		}
 	}
 	if strings.HasPrefix(id, "env-") {
-		s.env(id).Status = st
+		change(&s.env(id).Status)
 	}
 }
 
@@ -306,6 +333,15 @@ func (h *Handler) updateSite(ctx context.Context, change func(d *siteDoc) error)
 	}
 	if err := change(d); err != nil {
 		return nil, err
+	}
+	now := time.Now()
+	for _, s := range d.Services {
+		for _, k := range s.Keys {
+			k.Status.prune(now)
+		}
+		for _, e := range s.Env {
+			e.Status.prune(now)
+		}
 	}
 	raw, err := h.encodeSite(d)
 	if err != nil {

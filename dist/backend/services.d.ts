@@ -25,8 +25,15 @@ export interface KeyStatus {
     reason?: string;
     /** RFC 3339 */
     at?: string;
-    /** RFC 3339, the end of a limit */
+    /** RFC 3339, the end of a limit of the whole key */
     until?: string;
+    /** the limits of single models by model id, `until` and `at` in RFC 3339 */
+    models?: Record<string, {
+        until: string;
+        code?: string;
+        reason?: string;
+        at: string;
+    }>;
 }
 export type ServiceUse = "chat" | "image" | "speech";
 export interface UseSettings {
@@ -55,21 +62,34 @@ export declare const MAX_SETTINGS_BYTES: number;
  * match the server's 422 fields under `services.<id>.settings.`.
  */
 export declare function settingsErrors(value: unknown): Record<string, string>;
-/** whether a request may use the key now. Disabled, invalid and still limited keys are skipped. */
+/**
+ * whether a request for `model` may use the key now. Disabled and invalid keys are skipped, and so are keys still
+ * limited as a whole or for the model. Without a model, as for model lists, model limits do not count.
+ */
 export declare function usableKey(key: {
     enabled: boolean;
     status: KeyStatus;
-}, now: number): boolean;
+}, now: number, model?: string): boolean;
+/** when the key is usable for `model` again, or 0 when it is usable now or never will be */
+export declare function usableAt(key: {
+    enabled: boolean;
+    status: KeyStatus;
+}, now: number, model?: string): number;
 /** what one vendor answer does to the key that made the request */
 export type Verdict = {
     kind: "ok";
-    status: KeyStatus;
 } | {
     kind: "invalid";
-    status: KeyStatus;
-} | {
+    code?: string;
+    reason?: string;
+}
+/** a 429. With `model` the limit holds for that model only, else for the whole key. */
+ | {
     kind: "limited";
-    status: KeyStatus;
+    until: number;
+    model?: string;
+    code?: string;
+    reason?: string;
 }
 /** 5xx or a network error. The state stays and the next key tries. */
  | {
@@ -84,7 +104,11 @@ export declare function vendorError(body: string): {
     code?: string;
     reason?: string;
 };
-/** applies the key health table to a vendor answer. `body` is read only for answers that need it. */
-export declare function judge(status: number, headers: Headers, body: string, now: number): Verdict;
-/** whether the answer of `status` needs its body read to be judged */
-export declare function needsBody(status: number): boolean;
+/**
+ * applies the key health table to a vendor answer for a request of `model`. A 429 limits the model when the request
+ * named one, and the whole key without a model or for OpenAI `insufficient_quota`. The limit ends at Retry-After, else
+ * at Google's RetryInfo delay, else after ten minutes.
+ */
+export declare function judge(status: number, headers: Headers, body: string, now: number, model?: string): Verdict;
+/** the key's status after a verdict on a request for `model`. Ended model limits are dropped. */
+export declare function nextStatus(status: KeyStatus, verdict: Verdict, model: string | undefined, now: number): KeyStatus;

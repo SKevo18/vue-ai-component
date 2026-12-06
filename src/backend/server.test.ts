@@ -1,4 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
+import { send } from "../core/sse";
 import { AiError } from "../core/types";
 import { createServerBackend, createSiteAdmin, ServerFieldsError, type ServerBackendOptions } from "./server";
 
@@ -105,6 +106,19 @@ describe("server backend media", () => {
     expect(blocked).toBeInstanceOf(AiError);
     expect(blocked).toMatchObject({ kind: "bad_request", code: "moderation_blocked", message: "The prompt was blocked." });
     await expect(b.synthesizeSpeech("site:google-studio", { model: "tts", text: "x" })).rejects.toMatchObject({ kind: "rate_limit", code: "keys_limited" });
+  });
+
+  it("reads the end of a server limit from Retry-After on media and chat answers", async () => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    vi.setSystemTime(new Date("2026-12-06T10:00:00Z"));
+    const limited = (body: unknown) => new Response(JSON.stringify(body), { status: 429, headers: { "Content-Type": "application/json", "Retry-After": "30" } });
+    const { backend } = server((_, path) => (path.endsWith("/chat") ? limited({ error: "daily_limit", message: "Come back tomorrow, otter." }) : limited({ error: { code: "keys_limited", message: "Every key is limited." } })));
+    const b = backend();
+    const retryAt = Date.parse("2026-12-06T10:00:30Z");
+    await expect(b.synthesizeSpeech("site:google-studio", { model: "tts", text: "x" })).rejects.toMatchObject({ kind: "rate_limit", code: "keys_limited", retryAt });
+    const chat = () => b.transport("site:google-studio")({ dialect: "generate", model: "gemini-otter", body: {} });
+    await expect(send(chat)).rejects.toMatchObject({ kind: "rate_limit", code: "daily_limit", message: "Come back tomorrow, otter.", retryAt });
+    vi.useRealTimers();
   });
 });
 
