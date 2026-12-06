@@ -2,8 +2,8 @@
 import { ChevronRight, ExternalLink, RefreshCw } from "@lucide/vue";
 import { computed, ref, watch } from "vue";
 import type { Ai } from "../ai";
-import type { KeyServiceId, ServiceSettings } from "../backend/services";
-import type { AiConnection, BrowserPool, KeyPools } from "../backend/types";
+import type { KeyServiceId, ServiceSettings, ServiceUse } from "../backend/services";
+import type { AiConnection, AiModel, BrowserPool, KeyPools } from "../backend/types";
 import { errorText } from "../core/types";
 import { safeLink } from "../ui/links";
 import { vTooltip } from "../ui/tooltip";
@@ -21,6 +21,15 @@ const error = ref("");
 const keysUrl = computed(() => safeLink(props.connection.keysUrl));
 const usageUrl = computed(() => safeLink(props.connection.usageUrl));
 const uses = computed(() => (service.value === "anthropic-claude-platform" ? (["chat"] as const) : undefined));
+
+/** the pool's own model list of a use, which suggests models and voices in the settings */
+async function loadModels(use: ServiceUse): Promise<AiModel[]> {
+  const id = props.connection.id;
+  if (use === "chat") await props.ai.loadModels(id);
+  else await props.ai.loadMediaModels(id);
+  const lists = use === "chat" ? props.ai.state.models : use === "image" ? props.ai.state.imageModels : props.ai.state.speechModels;
+  return lists[id]?.items ?? [];
+}
 
 const draft = ref<ServiceSettings>({ ...props.pool.settings });
 const valid = ref(true);
@@ -105,7 +114,7 @@ const saveSettings = () =>
         <ChevronRight class="ai-settings-chevron" :size="14" aria-hidden="true" />
         {{ t("serviceSettings.title") }}
       </summary>
-      <AiServiceSettings v-model="draft" :t="t" :id="`ai-pool-${connection.id}`" :uses="uses" :docs-url="connection.docsUrl" @valid="valid = $event" />
+      <AiServiceSettings v-model="draft" :t="t" :id="`ai-pool-${connection.id}`" :uses="uses" :docs-url="connection.docsUrl" :load-models="loadModels" @valid="valid = $event" />
       <div class="ai-model-row ai-pool-save">
         <button type="button" class="ai-btn ai-sm ai-primary" :disabled="busy || !dirty || !valid" @click="saveSettings">{{ t("connections.save") }}</button>
         <span v-if="saved && !dirty" class="ai-settings-hint" role="status">{{ t("serviceSettings.saved") }}</span>

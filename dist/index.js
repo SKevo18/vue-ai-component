@@ -1,4 +1,4 @@
-import { Fragment, Teleport, computed, createBlock, createCommentVNode, createElementBlock, createElementVNode, createSlots, createTextVNode, createVNode, defineComponent, h, inject, mergeModels, mergeProps, nextTick, normalizeClass, normalizeStyle, onBeforeUnmount, onMounted, openBlock, reactive, ref, render, renderList, renderSlot, resolveDynamicComponent, toDisplayString, toRaw, toValue, unref, useModel, vModelCheckbox, vModelText, watch, withCtx, withDirectives, withKeys, withModifiers } from "vue";
+import { Fragment, Teleport, computed, createBlock, createCommentVNode, createElementBlock, createElementVNode, createSlots, createTextVNode, createVNode, defineComponent, h, inject, mergeModels, mergeProps, nextTick, normalizeClass, normalizeStyle, onBeforeUnmount, onMounted, openBlock, reactive, ref, render, renderList, renderSlot, resolveDynamicComponent, toDisplayString, toRaw, toValue, unref, useId, useModel, vModelCheckbox, vModelText, watch, withCtx, withDirectives, withKeys, withModifiers } from "vue";
 import DOMPurify from "dompurify";
 import MarkdownIt from "markdown-it";
 import { AlertCircle, ArrowLeft, ArrowUp, AtSign, Ban, BookOpen, Braces, Check, CheckCheck, ChevronDown, ChevronLeft, ChevronRight, Circle, CircleCheck, CircleDot, CircleSlash, ClipboardPaste, Copy, Download, ExternalLink, Eye, EyeOff, File as File$1, FileDown, FileText, Folder, Globe, Hash, History, Image as Image$1, Link2, LogOut, Mail, NotebookText, Paperclip, Pencil, RefreshCw, RotateCcw, Search, Server, Settings, ShieldAlert, ShieldCheck, ShieldQuestion, Sparkles, Square, SquarePen, Trash2, TriangleAlert, User, Volume2, X } from "@lucide/vue";
@@ -2086,81 +2086,22 @@ function geminiInline(answer, what) {
 	const reason = answer.promptFeedback?.blockReason ?? candidate?.finishReason;
 	throw new AiError("bad_request", said || `The model returned no ${what}${reason ? ` (${reason})` : ""}.`);
 }
-var OPENAI_VOICES = [
-	"marin",
-	"alloy",
-	"ash",
-	"ballad",
-	"cedar",
-	"coral",
-	"echo",
-	"fable",
-	"nova",
-	"onyx",
-	"sage",
-	"shimmer",
-	"verse"
-];
-/** tts-1 and tts-1-hd know only the older voices */
-var OPENAI_TTS1_VOICES = [
-	"alloy",
-	"ash",
-	"coral",
-	"echo",
-	"fable",
-	"nova",
-	"onyx",
-	"sage",
-	"shimmer"
-];
-var GEMINI_VOICES = [
-	"Kore",
-	"Zephyr",
-	"Puck",
-	"Charon",
-	"Fenrir",
-	"Leda",
-	"Orus",
-	"Aoede",
-	"Callirrhoe",
-	"Autonoe",
-	"Enceladus",
-	"Iapetus",
-	"Umbriel",
-	"Algieba",
-	"Despina",
-	"Erinome",
-	"Algenib",
-	"Rasalgethi",
-	"Laomedeia",
-	"Achernar",
-	"Alnilam",
-	"Schedar",
-	"Gacrux",
-	"Pulcherrima",
-	"Achird",
-	"Zubenelgenubi",
-	"Vindemiatrix",
-	"Sadachbia",
-	"Sadaltager",
-	"Sulafat"
-];
+/** the voices requests use when none is given. tts-1 and tts-1-hd know only the older voices. */
+var OPENAI_DEFAULT_VOICE = "marin";
+var OPENAI_TTS1_DEFAULT_VOICE = "alloy";
+var GEMINI_DEFAULT_VOICE = "Kore";
 var isTts1 = (model) => /^tts-1/.test(model);
 /** the tts models of an OpenAI model list, gpt-4o-mini-tts first, then tts-1-hd and tts-1, newest first within each */
 function openaiSpeechModels(list) {
 	const rank = (id) => !isTts1(id) ? 0 : /^tts-1-hd/.test(id) ? 1 : 2;
-	return list.filter((m) => /tts/.test(m.id)).toSorted((a, b) => rank(a.id) - rank(b.id) || (b.created ?? 0) - (a.created ?? 0)).map((m) => ({
-		id: m.id,
-		voices: isTts1(m.id) ? OPENAI_TTS1_VOICES : OPENAI_VOICES
-	}));
+	return list.filter((m) => /tts/.test(m.id)).toSorted((a, b) => rank(a.id) - rank(b.id) || (b.created ?? 0) - (a.created ?? 0)).map((m) => ({ id: m.id }));
 }
 function openaiSpeechBody(request) {
 	const { model, text, instructions } = request;
-	const voices = isTts1(model) ? OPENAI_TTS1_VOICES : OPENAI_VOICES;
 	return {
 		model,
 		input: text,
-		voice: request.voice || voices[0],
+		voice: request.voice || (isTts1(model) ? OPENAI_TTS1_DEFAULT_VOICE : OPENAI_DEFAULT_VOICE),
 		response_format: request.format ?? "mp3",
 		...instructions && !isTts1(model) && { instructions }
 	};
@@ -2180,7 +2121,7 @@ function geminiVerbatim(model) {
 function geminiSpeechBody(request) {
 	const style = request.instructions?.trim().replace(/[\s:]+$/, "");
 	const verbatim = geminiVerbatim(request.model);
-	const voice = request.voice || GEMINI_VOICES[0];
+	const voice = request.voice || GEMINI_DEFAULT_VOICE;
 	return {
 		contents: [{
 			role: "user",
@@ -2229,6 +2170,25 @@ async function playableAudio(audio) {
 		data: await base64(new Blob([pcmToWav(pcm, rate, channels)])),
 		mimeType: "audio/wav"
 	};
+}
+// src/ui/suggest.ts
+var suggestionValue = (s) => typeof s === "string" ? s : s.value;
+/**
+* the first suggestion that starts with `value`, ignoring case, for Tab completion. Null when there is nothing to
+* complete: an empty value, no match, or a value that already is the suggestion.
+*/
+function completeSuggestion(value, suggestions) {
+	const typed = value.trim().toLowerCase();
+	if (!typed) return null;
+	for (const s of suggestions) {
+		const candidate = suggestionValue(s);
+		if (candidate.toLowerCase().startsWith(typed)) return candidate === value ? null : candidate;
+	}
+	return null;
+}
+/** the voices a provider published for `model` in a model list, empty when it published none */
+function speechVoices(models, model) {
+	return models?.find((m) => m.id === model)?.voices ?? [];
 }
 // src/harness/media.ts
 var IMAGE_TOOL = "generate_image";
@@ -2321,11 +2281,8 @@ function createSelection(state, backend, kind, { t, init, setPreferences }) {
 function createMedia(state, backend, deps) {
 	const images = createSelection(state, backend, "image", deps);
 	const speech = createSelection(state, backend, "speech", deps);
-	const voices = computed(() => speech.entry.value?.voices ?? []);
-	const voice = computed(() => {
-		const saved = speech.connection.value ? state.preferences.speechVoices[speech.connection.value.id] : void 0;
-		return saved && (!voices.value.length || voices.value.includes(saved)) ? saved : voices.value[0] ?? "";
-	});
+	const voices = computed(() => speech.connection.value ? speechVoices(state.speechModels[speech.connection.value.id]?.items, speech.model.value) : []);
+	const voice = computed(() => (speech.connection.value ? state.preferences.speechVoices[speech.connection.value.id] : void 0) || voices.value[0] || "");
 	return {
 		images,
 		speech,
@@ -5307,8 +5264,7 @@ function parseModels(s, use, answer) {
 	}
 	return (answer.models ?? []).filter((m) => m.supportedGenerationMethods?.includes("generateContent")).map((m) => ({
 		id: m.name.replace(/^models\//, ""),
-		name: m.displayName,
-		...use === "speech" && { voices: GEMINI_VOICES }
+		name: m.displayName
 	})).filter((m) => geminiKind(m.id) === use).toSorted(geminiOrder);
 }
 /** the list with the settings' default model first, and for speech the default voice first */
@@ -6989,8 +6945,8 @@ function approvalDiff(before, after) {
 	};
 }
 // src/components/AiApproval.vue?vue&type=script&setup=true&lang.ts
-var _hoisted_1$20 = ["aria-label"];
-var _hoisted_2$18 = { class: "ai-approval-head" };
+var _hoisted_1$21 = ["aria-label"];
+var _hoisted_2$19 = { class: "ai-approval-head" };
 var _hoisted_3$17 = { class: "ai-approval-question" };
 var _hoisted_4$15 = { class: "ai-approval-tool ai-truncate" };
 var _hoisted_5$15 = { class: "ai-approval-preview" };
@@ -7032,16 +6988,16 @@ var _hoisted_16$9 = {
 	class: "ai-diff-skip"
 };
 var _hoisted_17$9 = { "aria-hidden": "true" };
-var _hoisted_18$8 = {
+var _hoisted_18$7 = {
 	key: 6,
 	class: "ai-approval-raw"
 };
-var _hoisted_19$6 = { class: "ai-args ai-approval-args" };
-var _hoisted_20$6 = {
+var _hoisted_19$5 = { class: "ai-args ai-approval-args" };
+var _hoisted_20$5 = {
 	key: 7,
 	class: "ai-args ai-approval-args"
 };
-var _hoisted_21$5 = { class: "ai-approval-actions" };
+var _hoisted_21$4 = { class: "ai-approval-actions" };
 // src/components/AiApproval.vue
 var AiApproval_default = /* @__PURE__ */ defineComponent({
 	__name: "AiApproval",
@@ -7069,7 +7025,7 @@ var AiApproval_default = /* @__PURE__ */ defineComponent({
 				role: "group",
 				"aria-label": external.value ? unref(t)("approval.confirm") : unref(t)("approval.ask")
 			}, [
-				createElementVNode("div", _hoisted_2$18, [
+				createElementVNode("div", _hoisted_2$19, [
 					(openBlock(), createBlock(resolveDynamicComponent(external.value ? unref(ShieldAlert) : unref(ShieldQuestion)), { class: "ai-approval-icon" })),
 					createElementVNode("span", _hoisted_3$17, toDisplayString(external.value ? unref(t)("approval.confirm") : unref(t)("approval.ask")), 1),
 					createElementVNode("span", _hoisted_4$15, toDisplayString(label.value), 1)
@@ -7099,13 +7055,13 @@ var AiApproval_default = /* @__PURE__ */ defineComponent({
 							}, [createElementVNode("span", _hoisted_17$9, toDisplayString(row.type === "add" ? "+ " : row.type === "del" ? "− " : "  "), 1), createTextVNode(toDisplayString(row.text), 1)], 2))], 64);
 						}), 128))], 8, _hoisted_15$10)) : createCommentVNode("", true)
 					])) : createCommentVNode("", true),
-					rows.value.length && preview.value ? (openBlock(), createElementBlock("details", _hoisted_18$8, [createElementVNode("summary", null, toDisplayString(unref(t)("approval.details")), 1), createElementVNode("dl", _hoisted_19$6, [(openBlock(true), createElementBlock(Fragment, null, renderList(rows.value, (row) => {
+					rows.value.length && preview.value ? (openBlock(), createElementBlock("details", _hoisted_18$7, [createElementVNode("summary", null, toDisplayString(unref(t)("approval.details")), 1), createElementVNode("dl", _hoisted_19$5, [(openBlock(true), createElementBlock(Fragment, null, renderList(rows.value, (row) => {
 						return openBlock(), createElementBlock(Fragment, { key: row.key }, [createElementVNode("dt", null, toDisplayString(row.key), 1), createElementVNode("dd", { class: normalizeClass({ "ai-long": row.long }) }, toDisplayString(row.value), 3)], 64);
-					}), 128))])])) : rows.value.length ? (openBlock(), createElementBlock("dl", _hoisted_20$6, [(openBlock(true), createElementBlock(Fragment, null, renderList(rows.value, (row) => {
+					}), 128))])])) : rows.value.length ? (openBlock(), createElementBlock("dl", _hoisted_20$5, [(openBlock(true), createElementBlock(Fragment, null, renderList(rows.value, (row) => {
 						return openBlock(), createElementBlock(Fragment, { key: row.key }, [createElementVNode("dt", null, toDisplayString(row.key), 1), createElementVNode("dd", { class: normalizeClass({ "ai-long": row.long }) }, toDisplayString(row.value), 3)], 64);
 					}), 128))])) : createCommentVNode("", true)
 				]),
-				createElementVNode("div", _hoisted_21$5, [
+				createElementVNode("div", _hoisted_21$4, [
 					createElementVNode("button", {
 						type: "button",
 						class: "ai-btn ai-ghost ai-sm",
@@ -7125,12 +7081,12 @@ var AiApproval_default = /* @__PURE__ */ defineComponent({
 						onClick: _cache[2] || (_cache[2] = ($event) => __props.ai.decide("approve"))
 					}, [createVNode(unref(Check)), createTextVNode(toDisplayString(unref(t)("approval.approve")), 1)], 512)
 				])
-			], 10, _hoisted_1$20);
+			], 10, _hoisted_1$21);
 		};
 	}
 });
 // src/components/AiMarkdown.vue?vue&type=script&setup=true&lang.ts
-var _hoisted_1$19 = ["innerHTML"];
+var _hoisted_1$20 = ["innerHTML"];
 var COPY_ICON = "<svg viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"2\" stroke-linecap=\"round\" stroke-linejoin=\"round\" aria-hidden=\"true\"><rect width=\"14\" height=\"14\" x=\"8\" y=\"8\" rx=\"2\" ry=\"2\"/><path d=\"M4 16c-1.1 0-2-.9-2-2V4c0-1.1.9-2 2-2h10c1.1 0 2 .9 2 2\"/></svg>";
 var CHECK_ICON = "<svg viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"2\" stroke-linecap=\"round\" stroke-linejoin=\"round\" aria-hidden=\"true\"><path d=\"M20 6 9 17l-5-5\"/></svg>";
 // src/components/AiMarkdown.vue
@@ -7236,16 +7192,16 @@ var AiMarkdown_default = /* @__PURE__ */ defineComponent({
 				class: normalizeClass(["ai-md", { "ai-streaming": __props.streaming }]),
 				onClick,
 				innerHTML: html.value
-			}, null, 10, _hoisted_1$19);
+			}, null, 10, _hoisted_1$20);
 		};
 	}
 });
 // src/components/AiRef.vue?vue&type=script&setup=true&lang.ts
-var _hoisted_1$18 = {
+var _hoisted_1$19 = {
 	type: "button",
 	class: "ai-chip ai-ref"
 };
-var _hoisted_2$17 = { class: "ai-truncate" };
+var _hoisted_2$18 = { class: "ai-truncate" };
 var _hoisted_3$16 = {
 	key: 0,
 	class: "ai-ref-size"
@@ -7256,17 +7212,17 @@ var AiRef_default = /* @__PURE__ */ defineComponent({
 	props: { item: {} },
 	setup(__props) {
 		return (_ctx, _cache) => {
-			return withDirectives((openBlock(), createElementBlock("button", _hoisted_1$18, [
+			return withDirectives((openBlock(), createElementBlock("button", _hoisted_1$19, [
 				(openBlock(), createBlock(resolveDynamicComponent(unref(chipIcon)(__props.item.icon, __props.item.uri)), { "aria-hidden": "true" })),
-				createElementVNode("span", _hoisted_2$17, toDisplayString(__props.item.label), 1),
+				createElementVNode("span", _hoisted_2$18, toDisplayString(__props.item.label), 1),
 				unref(hasSize)(__props.item.size) ? (openBlock(), createElementBlock("span", _hoisted_3$16, toDisplayString(unref(sizeLabel)(__props.item.size)), 1)) : createCommentVNode("", true)
 			])), [[unref(vTooltip), __props.item.uri]]);
 		};
 	}
 });
 // src/components/AiReasoning.vue?vue&type=script&setup=true&lang.ts
-var _hoisted_1$17 = { class: "ai-reasoning" };
-var _hoisted_2$16 = ["aria-expanded"];
+var _hoisted_1$18 = { class: "ai-reasoning" };
+var _hoisted_2$17 = ["aria-expanded"];
 var _hoisted_3$15 = {
 	key: 0,
 	class: "ai-truncate ai-reasoning-tail"
@@ -7285,7 +7241,7 @@ var AiReasoning_default = /* @__PURE__ */ defineComponent({
 		const open = ref(false);
 		const lastLine = computed(() => (props.text.trim().split("\n").filter(Boolean).pop() ?? "").replace(/[*#`]+/g, "").trim());
 		return (_ctx, _cache) => {
-			return openBlock(), createElementBlock("div", _hoisted_1$17, [createElementVNode("button", {
+			return openBlock(), createElementBlock("div", _hoisted_1$18, [createElementVNode("button", {
 				type: "button",
 				class: "ai-reasoning-head",
 				"aria-expanded": open.value,
@@ -7294,7 +7250,7 @@ var AiReasoning_default = /* @__PURE__ */ defineComponent({
 				createVNode(unref(ChevronRight), { class: normalizeClass(["ai-chevron", { "ai-open": open.value }]) }, null, 8, ["class"]),
 				createElementVNode("span", null, toDisplayString(__props.streaming ? __props.t("reasoning.live") : __props.t("reasoning.done")), 1),
 				__props.streaming && !open.value ? (openBlock(), createElementBlock("span", _hoisted_3$15, toDisplayString(lastLine.value), 1)) : createCommentVNode("", true)
-			], 8, _hoisted_2$16), open.value ? (openBlock(), createBlock(AiMarkdown_default, {
+			], 8, _hoisted_2$17), open.value ? (openBlock(), createBlock(AiMarkdown_default, {
 				key: 0,
 				class: "ai-reasoning-body",
 				source: __props.text.trim(),
@@ -7309,8 +7265,8 @@ var AiReasoning_default = /* @__PURE__ */ defineComponent({
 	}
 });
 // src/components/AiToolCard.vue?vue&type=script&setup=true&lang.ts
-var _hoisted_1$16 = ["aria-expanded"];
-var _hoisted_2$15 = {
+var _hoisted_1$17 = ["aria-expanded"];
+var _hoisted_2$16 = {
 	key: 0,
 	class: "ai-spinner",
 	"aria-hidden": "true"
@@ -7352,7 +7308,7 @@ var _hoisted_17$8 = {
 	key: 1,
 	class: "ai-tool-section"
 };
-var _hoisted_18$7 = { class: "ai-tool-section-title" };
+var _hoisted_18$6 = { class: "ai-tool-section-title" };
 var PREVIEW_CHARS = 120;
 // src/components/AiToolCard.vue
 var AiToolCard_default = /* @__PURE__ */ defineComponent({
@@ -7412,7 +7368,7 @@ var AiToolCard_default = /* @__PURE__ */ defineComponent({
 					"aria-expanded": open.value,
 					onClick: _cache[0] || (_cache[0] = ($event) => open.value = !open.value)
 				}, [
-					busy.value ? (openBlock(), createElementBlock("span", _hoisted_2$15)) : __props.entry.status === "error" ? (openBlock(), createBlock(unref(TriangleAlert), {
+					busy.value ? (openBlock(), createElementBlock("span", _hoisted_2$16)) : __props.entry.status === "error" ? (openBlock(), createBlock(unref(TriangleAlert), {
 						key: 1,
 						class: "ai-tool-icon ai-danger-fg"
 					})) : __props.entry.status === "rejected" ? (openBlock(), createBlock(unref(Ban), {
@@ -7422,7 +7378,7 @@ var AiToolCard_default = /* @__PURE__ */ defineComponent({
 					createElementVNode("span", _hoisted_4$14, toDisplayString(label.value), 1),
 					createElementVNode("span", _hoisted_5$14, toDisplayString(summary.value), 1),
 					createVNode(unref(ChevronRight), { class: normalizeClass(["ai-chevron", { "ai-open": open.value }]) }, null, 8, ["class"])
-				], 8, _hoisted_1$16),
+				], 8, _hoisted_1$17),
 				firstError.value && !open.value ? (openBlock(), createElementBlock("div", _hoisted_6$14, toDisplayString(firstError.value), 1)) : preview.value && !open.value ? (openBlock(), createElementBlock("div", _hoisted_7$13, toDisplayString(preview.value), 1)) : createCommentVNode("", true),
 				__props.entry.links?.length || images.value.length ? (openBlock(), createElementBlock("div", _hoisted_8$13, [(openBlock(true), createElementBlock(Fragment, null, renderList(__props.entry.links, (link) => {
 					return withDirectives((openBlock(), createElementBlock("button", {
@@ -7447,17 +7403,17 @@ var AiToolCard_default = /* @__PURE__ */ defineComponent({
 				}), 128))])) : createCommentVNode("", true),
 				open.value ? (openBlock(), createElementBlock("div", _hoisted_13$11, [rows.value.length ? (openBlock(), createElementBlock("div", _hoisted_14$10, [createElementVNode("div", _hoisted_15$9, toDisplayString(unref(t)("tool.arguments")), 1), createElementVNode("dl", _hoisted_16$8, [(openBlock(true), createElementBlock(Fragment, null, renderList(rows.value, (row) => {
 					return openBlock(), createElementBlock(Fragment, { key: row.key }, [createElementVNode("dt", null, toDisplayString(row.key), 1), createElementVNode("dd", { class: normalizeClass({ "ai-long": row.long }) }, toDisplayString(row.value), 3)], 64);
-				}), 128))])])) : createCommentVNode("", true), __props.entry.content ? (openBlock(), createElementBlock("div", _hoisted_17$8, [createElementVNode("div", _hoisted_18$7, toDisplayString(unref(t)("tool.result")), 1), createElementVNode("pre", { class: normalizeClass(["ai-tool-result", { "ai-danger-fg": __props.entry.isError }]) }, toDisplayString(result.value), 3)])) : createCommentVNode("", true)])) : createCommentVNode("", true)
+				}), 128))])])) : createCommentVNode("", true), __props.entry.content ? (openBlock(), createElementBlock("div", _hoisted_17$8, [createElementVNode("div", _hoisted_18$6, toDisplayString(unref(t)("tool.result")), 1), createElementVNode("pre", { class: normalizeClass(["ai-tool-result", { "ai-danger-fg": __props.entry.isError }]) }, toDisplayString(result.value), 3)])) : createCommentVNode("", true)])) : createCommentVNode("", true)
 			], 2);
 		};
 	}
 });
 // src/components/AiChatLog.vue?vue&type=script&setup=true&lang.ts
-var _hoisted_1$15 = {
+var _hoisted_1$16 = {
 	key: 0,
 	class: "ai-log-center"
 };
-var _hoisted_2$14 = {
+var _hoisted_2$15 = {
 	key: 1,
 	class: "ai-log-center ai-empty"
 };
@@ -7508,14 +7464,14 @@ var _hoisted_17$7 = {
 	key: 2,
 	class: "ai-reminder"
 };
-var _hoisted_18$6 = { key: 3 };
-var _hoisted_19$5 = { key: 4 };
-var _hoisted_20$5 = {
+var _hoisted_18$5 = { key: 3 };
+var _hoisted_19$4 = { key: 4 };
+var _hoisted_20$4 = {
 	key: 4,
 	class: "ai-activity",
 	role: "status"
 };
-var _hoisted_21$4 = { class: "ai-truncate" };
+var _hoisted_21$3 = { class: "ai-truncate" };
 var _hoisted_22$3 = {
 	key: 5,
 	class: "ai-error",
@@ -7627,7 +7583,7 @@ var AiChatLog_default = /* @__PURE__ */ defineComponent({
 				"aria-live": "polite",
 				onScrollPassive: onScroll
 			}, [
-				!unref(state).connectionsLoaded ? (openBlock(), createElementBlock("div", _hoisted_1$15, [..._cache[4] || (_cache[4] = [createElementVNode("span", { class: "ai-spinner" }, null, -1)])])) : !unref(ai).ready && !unref(state).entries.length ? (openBlock(), createElementBlock("div", _hoisted_2$14, [
+				!unref(state).connectionsLoaded ? (openBlock(), createElementBlock("div", _hoisted_1$16, [..._cache[4] || (_cache[4] = [createElementVNode("span", { class: "ai-spinner" }, null, -1)])])) : !unref(ai).ready && !unref(state).entries.length ? (openBlock(), createElementBlock("div", _hoisted_2$15, [
 					createElementVNode("div", _hoisted_3$13, [createVNode(unref(Sparkles))]),
 					createElementVNode("p", null, toDisplayString(unref(state).connectionsError || unref(t)("notConnected")), 1),
 					unref(ai).options.openSettings ? (openBlock(), createElementBlock("button", {
@@ -7692,18 +7648,18 @@ var AiChatLog_default = /* @__PURE__ */ defineComponent({
 							onClick: ($event) => unref(narration).toggle(e.id, unref(markdownText)(e.content))
 						}, [unref(narration).playing === e.id && unref(narration).loading ? (openBlock(), createElementBlock("span", _hoisted_15$8)) : unref(narration).playing === e.id ? (openBlock(), createBlock(unref(Square), { key: 1 })) : (openBlock(), createBlock(unref(Volume2), { key: 2 }))], 8, _hoisted_14$9)), [[unref(vTooltip), unref(narration).playing === e.id ? unref(t)("stopNarration") : unref(t)("narrate")]]) : createCommentVNode("", true)])) : createCommentVNode("", true),
 						unref(narration).error?.id === e.id ? (openBlock(), createElementBlock("p", _hoisted_16$7, toDisplayString(narrationError(unref(narration).error)), 1)) : createCommentVNode("", true)
-					])) : e.role === "reminder" ? (openBlock(), createElementBlock("li", _hoisted_17$7, toDisplayString(unref(t)("reminder")), 1)) : e.role === "tool" && unref(state).approval && e.status === "awaiting" && unref(state).approval.toolCallId === e.toolCallId ? (openBlock(), createElementBlock("li", _hoisted_18$6, [createVNode(AiApproval_default, {
+					])) : e.role === "reminder" ? (openBlock(), createElementBlock("li", _hoisted_17$7, toDisplayString(unref(t)("reminder")), 1)) : e.role === "tool" && unref(state).approval && e.status === "awaiting" && unref(state).approval.toolCallId === e.toolCallId ? (openBlock(), createElementBlock("li", _hoisted_18$5, [createVNode(AiApproval_default, {
 						approval: unref(state).approval,
 						ai: unref(ai)
-					}, null, 8, ["approval", "ai"])])) : e.role === "tool" ? (openBlock(), createElementBlock("li", _hoisted_19$5, [createVNode(AiToolCard_default, {
+					}, null, 8, ["approval", "ai"])])) : e.role === "tool" ? (openBlock(), createElementBlock("li", _hoisted_19$4, [createVNode(AiToolCard_default, {
 						entry: e,
 						ai: unref(ai)
 					}, null, 8, ["entry", "ai"])])) : createCommentVNode("", true)], 64);
 				}), 128))])),
-				unref(state).running && unref(state).activity.kind && !streamingVisible.value && !unref(state).approval ? (openBlock(), createElementBlock("div", _hoisted_20$5, [_cache[5] || (_cache[5] = createElementVNode("span", {
+				unref(state).running && unref(state).activity.kind && !streamingVisible.value && !unref(state).approval ? (openBlock(), createElementBlock("div", _hoisted_20$4, [_cache[5] || (_cache[5] = createElementVNode("span", {
 					class: "ai-pulse",
 					"aria-hidden": "true"
-				}, null, -1)), createElementVNode("span", _hoisted_21$4, toDisplayString(activityText.value), 1)])) : createCommentVNode("", true),
+				}, null, -1)), createElementVNode("span", _hoisted_21$3, toDisplayString(activityText.value), 1)])) : createCommentVNode("", true),
 				unref(state).error ? (openBlock(), createElementBlock("div", _hoisted_22$3, [
 					createVNode(unref(AlertCircle), { class: "ai-error-icon" }),
 					unref(state).error.failures?.length ? (openBlock(), createElementBlock("span", _hoisted_23$3, [(openBlock(true), createElementBlock(Fragment, null, renderList(unref(state).error.failures, (f) => {
@@ -7927,8 +7883,8 @@ function rangeAtPoint(root, x, y) {
 	return range && root.contains(range.startContainer) ? range : null;
 }
 // src/components/AiPlan.vue?vue&type=script&setup=true&lang.ts
-var _hoisted_1$14 = { class: "ai-plan" };
-var _hoisted_2$13 = ["aria-expanded"];
+var _hoisted_1$15 = { class: "ai-plan" };
+var _hoisted_2$14 = ["aria-expanded"];
 var _hoisted_3$12 = { class: "ai-plan-title" };
 var _hoisted_4$12 = { class: "ai-plan-progress" };
 var _hoisted_5$12 = {
@@ -7958,7 +7914,7 @@ var AiPlan_default = /* @__PURE__ */ defineComponent({
 			dropped: CircleSlash
 		};
 		return (_ctx, _cache) => {
-			return openBlock(), createElementBlock("div", _hoisted_1$14, [createElementVNode("button", {
+			return openBlock(), createElementBlock("div", _hoisted_1$15, [createElementVNode("button", {
 				type: "button",
 				class: "ai-plan-head",
 				"aria-expanded": open.value,
@@ -7971,7 +7927,7 @@ var AiPlan_default = /* @__PURE__ */ defineComponent({
 					total: __props.plan.length
 				})), 1),
 				!open.value && active.value ? (openBlock(), createElementBlock("span", _hoisted_5$12, toDisplayString(active.value.text), 1)) : createCommentVNode("", true)
-			], 8, _hoisted_2$13), open.value ? (openBlock(), createElementBlock("ol", _hoisted_6$12, [(openBlock(true), createElementBlock(Fragment, null, renderList(__props.plan, (s, i) => {
+			], 8, _hoisted_2$14), open.value ? (openBlock(), createElementBlock("ol", _hoisted_6$12, [(openBlock(true), createElementBlock(Fragment, null, renderList(__props.plan, (s, i) => {
 				return openBlock(), createElementBlock("li", {
 					key: i,
 					class: normalizeClass(`ai-step-${s.status}`)
@@ -7981,7 +7937,7 @@ var AiPlan_default = /* @__PURE__ */ defineComponent({
 	}
 });
 // src/components/AiPopover.vue?vue&type=script&setup=true&lang.ts
-var _hoisted_1$13 = ["aria-label"];
+var _hoisted_1$14 = ["aria-label"];
 // src/components/AiPopover.vue
 var AiPopover_default = /* @__PURE__ */ defineComponent({
 	__name: "AiPopover",
@@ -8076,16 +8032,16 @@ var AiPopover_default = /* @__PURE__ */ defineComponent({
 					top: "0px"
 				}),
 				onKeydown: onKey
-			}, [renderSlot(_ctx.$slots, "default")], 44, _hoisted_1$13)) : createCommentVNode("", true)]);
+			}, [renderSlot(_ctx.$slots, "default")], 44, _hoisted_1$14)) : createCommentVNode("", true)]);
 		};
 	}
 });
 // src/components/AiResourcePicker.vue?vue&type=script&setup=true&lang.ts
-var _hoisted_1$12 = {
+var _hoisted_1$13 = {
 	key: 0,
 	class: "ai-menu-label"
 };
-var _hoisted_2$12 = [
+var _hoisted_2$13 = [
 	"data-active",
 	"aria-selected",
 	"onClick",
@@ -8247,7 +8203,7 @@ var AiResourcePicker_default = /* @__PURE__ */ defineComponent({
 					class: "ai-picker",
 					role: "listbox"
 				}, [(openBlock(true), createElementBlock(Fragment, null, renderList(flat.value, (item, i) => {
-					return openBlock(), createElementBlock(Fragment, { key: item.uri }, [showLabel(i) ? (openBlock(), createElementBlock("div", _hoisted_1$12, toDisplayString(unref(t)(labels[item.group])), 1)) : createCommentVNode("", true), createElementVNode("button", {
+					return openBlock(), createElementBlock(Fragment, { key: item.uri }, [showLabel(i) ? (openBlock(), createElementBlock("div", _hoisted_1$13, toDisplayString(unref(t)(labels[item.group])), 1)) : createCommentVNode("", true), createElementVNode("button", {
 						type: "button",
 						role: "option",
 						class: "ai-menu-item",
@@ -8256,7 +8212,7 @@ var AiResourcePicker_default = /* @__PURE__ */ defineComponent({
 						onPointerdown: _cache[0] || (_cache[0] = withModifiers(() => {}, ["prevent"])),
 						onClick: ($event) => pick(item),
 						onPointerenter: ($event) => active.value = i
-					}, [(openBlock(), createBlock(resolveDynamicComponent(item === typed.value ? unref(Link2) : unref(chipIcon)(item.icon, item.uri)))), createElementVNode("span", _hoisted_3$11, [createElementVNode("span", _hoisted_4$11, toDisplayString(item === typed.value ? unref(t)("picker.uri", { uri: item.uri }) : item.label), 1), item !== typed.value ? (openBlock(), createElementBlock("span", _hoisted_5$11, toDisplayString(item.description || item.uri), 1)) : createCommentVNode("", true)])], 40, _hoisted_2$12)], 64);
+					}, [(openBlock(), createBlock(resolveDynamicComponent(item === typed.value ? unref(Link2) : unref(chipIcon)(item.icon, item.uri)))), createElementVNode("span", _hoisted_3$11, [createElementVNode("span", _hoisted_4$11, toDisplayString(item === typed.value ? unref(t)("picker.uri", { uri: item.uri }) : item.label), 1), item !== typed.value ? (openBlock(), createElementBlock("span", _hoisted_5$11, toDisplayString(item.description || item.uri), 1)) : createCommentVNode("", true)])], 40, _hoisted_2$13)], 64);
 				}), 128)), failed.value ? (openBlock(), createElementBlock("div", _hoisted_6$11, [createElementVNode("span", null, toDisplayString(unref(t)("picker.error")), 1), createElementVNode("button", {
 					type: "button",
 					class: "ai-btn ai-ghost ai-sm",
@@ -8285,12 +8241,12 @@ var NO_AUTOFILL = {
 	"data-form-type": "other"
 };
 // src/components/AiSwitch.vue?vue&type=script&setup=true&lang.ts
-var _hoisted_1$11 = [
+var _hoisted_1$12 = [
 	"disabled",
 	"aria-checked",
 	"aria-label"
 ];
-var _hoisted_2$11 = {
+var _hoisted_2$12 = {
 	key: 0,
 	class: "ai-switch-label"
 };
@@ -8320,23 +8276,23 @@ var AiSwitch_default = /* @__PURE__ */ defineComponent({
 					disabled: __props.disabled,
 					"aria-checked": model.value,
 					"aria-label": __props.ariaLabel
-				}, unref(NO_AUTOFILL)), null, 16, _hoisted_1$11), [[vModelCheckbox, model.value]]),
+				}, unref(NO_AUTOFILL)), null, 16, _hoisted_1$12), [[vModelCheckbox, model.value]]),
 				_cache[1] || (_cache[1] = createElementVNode("span", {
 					class: "ai-switch-track",
 					"aria-hidden": "true"
 				}, null, -1)),
-				__props.label || _ctx.$slots.default ? (openBlock(), createElementBlock("span", _hoisted_2$11, [renderSlot(_ctx.$slots, "default", {}, () => [createTextVNode(toDisplayString(__props.label), 1)])])) : createCommentVNode("", true)
+				__props.label || _ctx.$slots.default ? (openBlock(), createElementBlock("span", _hoisted_2$12, [renderSlot(_ctx.$slots, "default", {}, () => [createTextVNode(toDisplayString(__props.label), 1)])])) : createCommentVNode("", true)
 			], 2);
 		};
 	}
 });
 // src/components/AiComposer.vue?vue&type=script&setup=true&lang.ts
-var _hoisted_1$10 = {
+var _hoisted_1$11 = {
 	key: 0,
 	class: "ai-allowed",
 	role: "note"
 };
-var _hoisted_2$10 = { class: "ai-allowed-text" };
+var _hoisted_2$11 = { class: "ai-allowed-text" };
 var _hoisted_3$10 = {
 	key: 1,
 	class: "ai-composer-top"
@@ -8739,9 +8695,9 @@ var AiComposer_default = /* @__PURE__ */ defineComponent({
 				onDragover: _cache[10] || (_cache[10] = withModifiers(() => {}, ["prevent"])),
 				onDrop
 			}, [
-				allowedTools.value ? (openBlock(), createElementBlock("div", _hoisted_1$10, [
+				allowedTools.value ? (openBlock(), createElementBlock("div", _hoisted_1$11, [
 					createVNode(unref(ShieldCheck), { class: "ai-allowed-icon" }),
-					createElementVNode("span", _hoisted_2$10, toDisplayString(unref(t)("allowedTools", { tools: allowedTools.value })), 1),
+					createElementVNode("span", _hoisted_2$11, toDisplayString(unref(t)("allowedTools", { tools: allowedTools.value })), 1),
 					createElementVNode("button", {
 						type: "button",
 						class: "ai-btn ai-ghost ai-sm",
@@ -8872,8 +8828,8 @@ var AiComposer_default = /* @__PURE__ */ defineComponent({
 	}
 });
 // src/components/AiHistory.vue?vue&type=script&setup=true&lang.ts
-var _hoisted_1$9 = { class: "ai-history" };
-var _hoisted_2$9 = { class: "ai-history-search" };
+var _hoisted_1$10 = { class: "ai-history" };
+var _hoisted_2$10 = { class: "ai-history-search" };
 var _hoisted_3$9 = ["placeholder", "aria-label"];
 var _hoisted_4$9 = {
 	key: 0,
@@ -8987,8 +8943,8 @@ var AiHistory_default = /* @__PURE__ */ defineComponent({
 		}
 		onMounted(() => void ai.loadHistory());
 		return (_ctx, _cache) => {
-			return openBlock(), createElementBlock("div", _hoisted_1$9, [
-				createElementVNode("label", _hoisted_2$9, [createVNode(unref(Search)), withDirectives(createElementVNode("input", {
+			return openBlock(), createElementBlock("div", _hoisted_1$10, [
+				createElementVNode("label", _hoisted_2$10, [createVNode(unref(Search)), withDirectives(createElementVNode("input", {
 					"onUpdate:modelValue": _cache[0] || (_cache[0] = ($event) => query.value = $event),
 					class: "ai-history-input",
 					type: "search",
@@ -9070,12 +9026,12 @@ var AiHistory_default = /* @__PURE__ */ defineComponent({
 	}
 });
 // src/components/AiModelSwitch.vue?vue&type=script&setup=true&lang.ts
-var _hoisted_1$8 = [
+var _hoisted_1$9 = [
 	"aria-label",
 	"aria-expanded",
 	"disabled"
 ];
-var _hoisted_2$8 = { class: "ai-truncate ai-model-name" };
+var _hoisted_2$9 = { class: "ai-truncate ai-model-name" };
 var _hoisted_3$8 = {
 	key: 0,
 	class: "ai-model-tabs"
@@ -9170,7 +9126,7 @@ var AiModelSwitch_default = /* @__PURE__ */ defineComponent({
 				"aria-expanded": open.value,
 				disabled: !usable.value.length,
 				onClick: _cache[0] || (_cache[0] = ($event) => open.value = !open.value)
-			}, [createElementVNode("span", _hoisted_2$8, toDisplayString(label.value), 1), createVNode(unref(ChevronDown), { class: "ai-model-chevron" })], 8, _hoisted_1$8)), [[unref(vTooltip), unref(ai).connection ? `${unref(ai).connection.name}: ${label.value}` : unref(t)("model.label")]]), createVNode(AiPopover_default, {
+			}, [createElementVNode("span", _hoisted_2$9, toDisplayString(label.value), 1), createVNode(unref(ChevronDown), { class: "ai-model-chevron" })], 8, _hoisted_1$9)), [[unref(vTooltip), unref(ai).connection ? `${unref(ai).connection.name}: ${label.value}` : unref(t)("model.label")]]), createVNode(AiPopover_default, {
 				open: open.value,
 				"onUpdate:open": _cache[4] || (_cache[4] = ($event) => open.value = $event),
 				anchor: anchor.value,
@@ -9238,8 +9194,8 @@ var AiModelSwitch_default = /* @__PURE__ */ defineComponent({
 	}
 });
 // src/components/AiResourcePreview.vue?vue&type=script&setup=true&lang.ts
-var _hoisted_1$7 = ["aria-label"];
-var _hoisted_2$7 = { class: "ai-preview-header" };
+var _hoisted_1$8 = ["aria-label"];
+var _hoisted_2$8 = { class: "ai-preview-header" };
 var _hoisted_3$7 = { class: "ai-truncate" };
 var _hoisted_4$7 = ["href", "download"];
 var _hoisted_5$7 = ["aria-label"];
@@ -9265,7 +9221,7 @@ var _hoisted_14$6 = ["aria-label", "disabled"];
 var _hoisted_15$6 = ["aria-label", "disabled"];
 var _hoisted_16$5 = ["aria-label"];
 var _hoisted_17$5 = ["disabled"];
-var _hoisted_18$5 = ["disabled"];
+var _hoisted_18$4 = ["disabled"];
 // src/components/AiResourcePreview.vue
 var AiResourcePreview_default = /* @__PURE__ */ defineComponent({
 	__name: "AiResourcePreview",
@@ -9385,7 +9341,7 @@ var AiResourcePreview_default = /* @__PURE__ */ defineComponent({
 				"aria-label": unref(t)("preview.title"),
 				onCancel: withModifiers(close, ["prevent"])
 			}, [
-				createElementVNode("header", _hoisted_2$7, [
+				createElementVNode("header", _hoisted_2$8, [
 					createElementVNode("h2", _hoisted_3$7, toDisplayString(title.value), 1),
 					original.value ? (openBlock(), createElementBlock("a", {
 						key: 0,
@@ -9458,15 +9414,15 @@ var AiResourcePreview_default = /* @__PURE__ */ defineComponent({
 						class: "ai-btn",
 						disabled: loading.value || content.value.nextOffset === void 0,
 						onClick: nextChunk
-					}, toDisplayString(unref(t)("preview.nextChunk")), 9, _hoisted_18$5)
+					}, toDisplayString(unref(t)("preview.nextChunk")), 9, _hoisted_18$4)
 				], 8, _hoisted_16$5)) : createCommentVNode("", true)])) : createCommentVNode("", true)
-			], 40, _hoisted_1$7)) : createCommentVNode("", true);
+			], 40, _hoisted_1$8)) : createCommentVNode("", true);
 		};
 	}
 });
 // src/components/AiSidebar.vue?vue&type=script&setup=true&lang.ts
-var _hoisted_1$6 = ["aria-label"];
-var _hoisted_2$6 = { class: "ai-header" };
+var _hoisted_1$7 = ["aria-label"];
+var _hoisted_2$7 = { class: "ai-header" };
 var _hoisted_3$6 = { class: "ai-heading ai-truncate" };
 var _hoisted_4$6 = { class: "ai-header-actions" };
 var _hoisted_5$6 = ["disabled"];
@@ -9594,7 +9550,7 @@ var AiSidebar_default = /* @__PURE__ */ defineComponent({
 				onDrop: withModifiers(onDrop, ["prevent"]),
 				onKeydown: onKey
 			}, [
-				createElementVNode("header", _hoisted_2$6, [
+				createElementVNode("header", _hoisted_2$7, [
 					historyOpen.value ? withDirectives((openBlock(), createElementBlock("button", {
 						key: 0,
 						type: "button",
@@ -9671,7 +9627,7 @@ var AiSidebar_default = /* @__PURE__ */ defineComponent({
 					"autofocus"
 				])], 64)),
 				dragging.value ? (openBlock(), createElementBlock("div", _hoisted_11$6, toDisplayString(unref(t)("dropFiles")), 1)) : createCommentVNode("", true)
-			], 46, _hoisted_1$6)) : createCommentVNode("", true), createVNode(AiResourcePreview_default, { ai: unref(ai) }, null, 8, ["ai"])], 64);
+			], 46, _hoisted_1$7)) : createCommentVNode("", true), createVNode(AiResourcePreview_default, { ai: unref(ai) }, null, 8, ["ai"])], 64);
 		};
 	}
 });
@@ -9686,8 +9642,8 @@ function safeLink(value) {
 	}
 }
 // src/components/AiKeyList.vue?vue&type=script&setup=true&lang.ts
-var _hoisted_1$5 = { class: "ai-key-list" };
-var _hoisted_2$5 = {
+var _hoisted_1$6 = { class: "ai-key-list" };
+var _hoisted_2$6 = {
 	key: 0,
 	class: "ai-keys"
 };
@@ -9725,20 +9681,20 @@ var _hoisted_14$5 = {
 var _hoisted_15$5 = ["tabindex"];
 var _hoisted_16$4 = { class: "ai-key-limit-model ai-mono ai-truncate" };
 var _hoisted_17$4 = { class: "ai-key-limit-time" };
-var _hoisted_18$4 = [
+var _hoisted_18$3 = [
 	"aria-label",
 	"disabled",
 	"onClick"
 ];
-var _hoisted_19$4 = {
+var _hoisted_19$3 = {
 	key: 0,
 	class: "ai-spinner"
 };
-var _hoisted_20$4 = {
+var _hoisted_20$3 = {
 	key: 1,
 	class: "ai-key-reason"
 };
-var _hoisted_21$3 = {
+var _hoisted_21$2 = {
 	key: 2,
 	class: "ai-card-error",
 	role: "alert"
@@ -9871,7 +9827,7 @@ var AiKeyList_default = /* @__PURE__ */ defineComponent({
 			}
 		}
 		return (_ctx, _cache) => {
-			return openBlock(), createElementBlock("div", _hoisted_1$5, [__props.keys.length ? (openBlock(), createElementBlock("ul", _hoisted_2$5, [(openBlock(true), createElementBlock(Fragment, null, renderList(__props.keys, (k) => {
+			return openBlock(), createElementBlock("div", _hoisted_1$6, [__props.keys.length ? (openBlock(), createElementBlock("ul", _hoisted_2$6, [(openBlock(true), createElementBlock(Fragment, null, renderList(__props.keys, (k) => {
 				return openBlock(), createElementBlock("li", {
 					key: k.id,
 					class: normalizeClass(["ai-key", { "ai-key-off": !k.enabled }])
@@ -9916,11 +9872,11 @@ var AiKeyList_default = /* @__PURE__ */ defineComponent({
 									class: "ai-icon-btn ai-sm ai-clear-limit",
 									disabled: __props.busy || !!clearing.value,
 									onClick: ($event) => clearLimit(k.id, l.model)
-								}, [clearing.value === `${k.id} ${l.model}` ? (openBlock(), createElementBlock("span", _hoisted_19$4)) : (openBlock(), createBlock(unref(X), { key: 1 }))], 8, _hoisted_18$4)), [[unref(vTooltip), __props.t("keys.clearLimit")]]) : createCommentVNode("", true)
+								}, [clearing.value === `${k.id} ${l.model}` ? (openBlock(), createElementBlock("span", _hoisted_19$3)) : (openBlock(), createBlock(unref(X), { key: 1 }))], 8, _hoisted_18$3)), [[unref(vTooltip), __props.t("keys.clearLimit")]]) : createCommentVNode("", true)
 							], 8, _hoisted_15$5)), [[unref(vTooltip), l.detail || null]]);
 						}), 128))])) : createCommentVNode("", true),
-						k.status.state === "invalid" && k.status.reason ? (openBlock(), createElementBlock("p", _hoisted_20$4, toDisplayString(k.status.reason), 1)) : createCommentVNode("", true),
-						__props.errors?.[k.id] ? (openBlock(), createElementBlock("p", _hoisted_21$3, toDisplayString(__props.errors[k.id]), 1)) : createCommentVNode("", true),
+						k.status.state === "invalid" && k.status.reason ? (openBlock(), createElementBlock("p", _hoisted_20$3, toDisplayString(k.status.reason), 1)) : createCommentVNode("", true),
+						__props.errors?.[k.id] ? (openBlock(), createElementBlock("p", _hoisted_21$2, toDisplayString(__props.errors[k.id]), 1)) : createCommentVNode("", true),
 						clearErrors[k.id] ? (openBlock(), createElementBlock("p", _hoisted_22$2, toDisplayString(clearErrors[k.id]), 1)) : createCommentVNode("", true)
 					]),
 					createVNode(AiSwitch_default, {
@@ -9986,6 +9942,79 @@ var AiKeyList_default = /* @__PURE__ */ defineComponent({
 		};
 	}
 });
+// src/components/AiSuggestInput.vue?vue&type=script&setup=true&lang.ts
+var _hoisted_1$5 = [
+	"id",
+	"value",
+	"placeholder",
+	"disabled",
+	"list"
+];
+var _hoisted_2$5 = ["value"];
+// src/components/AiSuggestInput.vue
+var AiSuggestInput_default = /* @__PURE__ */ defineComponent({
+	inheritAttrs: false,
+	__name: "AiSuggestInput",
+	props: /*@__PURE__*/ mergeModels({
+		suggestions: { default: () => [] },
+		placeholder: { default: void 0 },
+		id: { default: void 0 },
+		disabled: {
+			type: Boolean,
+			default: false
+		}
+	}, {
+		"modelValue": { default: "" },
+		"modelModifiers": {}
+	}),
+	emits: ["update:modelValue"],
+	setup(__props) {
+		const props = __props;
+		const model = useModel(__props, "modelValue");
+		const listId = `ai-suggest-${useId()}`;
+		const options = computed(() => props.suggestions.map((s) => typeof s === "string" ? {
+			value: s,
+			label: ""
+		} : {
+			value: s.value,
+			label: s.label && s.label !== s.value ? s.label : ""
+		}));
+		/** Tab completes a partial value to the first suggestion and keeps focus. With nothing to complete it moves on. */
+		function onKeydown(e) {
+			if (e.key !== "Tab" || e.shiftKey || e.altKey || e.ctrlKey || e.metaKey) return;
+			const done = completeSuggestion(model.value, props.suggestions);
+			if (done === null) return;
+			e.preventDefault();
+			model.value = done;
+		}
+		return (_ctx, _cache) => {
+			return openBlock(), createElementBlock(Fragment, null, [createElementVNode("input", mergeProps({
+				..._ctx.$attrs,
+				...unref(NO_AUTOFILL)
+			}, {
+				id: __props.id,
+				value: model.value,
+				type: "text",
+				class: "ai-input",
+				spellcheck: "false",
+				autocapitalize: "off",
+				placeholder: __props.placeholder,
+				disabled: __props.disabled,
+				list: options.value.length ? listId : void 0,
+				onInput: _cache[0] || (_cache[0] = ($event) => model.value = $event.target.value),
+				onKeydown
+			}), null, 16, _hoisted_1$5), options.value.length ? (openBlock(), createElementBlock("datalist", {
+				key: 0,
+				id: listId
+			}, [(openBlock(true), createElementBlock(Fragment, null, renderList(options.value, (o) => {
+				return openBlock(), createElementBlock("option", {
+					key: o.value,
+					value: o.value
+				}, toDisplayString(o.label), 9, _hoisted_2$5);
+			}), 128))])) : createCommentVNode("", true)], 64);
+		};
+	}
+});
 // src/components/AiServiceSettings.vue?vue&type=script&setup=true&lang.ts
 var _hoisted_1$4 = { class: "ai-service-settings" };
 var _hoisted_2$4 = { class: "ai-field" };
@@ -10003,46 +10032,36 @@ var _hoisted_5$4 = {
 var _hoisted_6$4 = { class: "ai-use-title" };
 var _hoisted_7$4 = { class: "ai-use-fields" };
 var _hoisted_8$4 = { class: "ai-use-field" };
-var _hoisted_9$4 = [
-	"list",
-	"value",
-	"placeholder",
-	"onFocus",
-	"onInput"
-];
-var _hoisted_10$4 = ["id"];
-var _hoisted_11$4 = ["value"];
-var _hoisted_12$4 = {
+var _hoisted_9$4 = {
 	key: 0,
 	class: "ai-use-field"
 };
-var _hoisted_13$4 = ["value", "placeholder"];
-var _hoisted_14$4 = {
+var _hoisted_10$4 = {
 	key: 1,
 	class: "ai-use-field ai-use-wide"
 };
-var _hoisted_15$4 = [
+var _hoisted_11$4 = [
 	"value",
 	"placeholder",
 	"onChange"
 ];
-var _hoisted_16$3 = {
+var _hoisted_12$4 = {
 	key: 0,
 	class: "ai-card-error"
 };
-var _hoisted_17$3 = ["open"];
-var _hoisted_18$3 = ["aria-label", "href"];
-var _hoisted_19$3 = [
+var _hoisted_13$4 = ["open"];
+var _hoisted_14$4 = ["aria-label", "href"];
+var _hoisted_15$4 = [
 	"value",
 	"aria-label",
 	"aria-invalid"
 ];
-var _hoisted_20$3 = {
+var _hoisted_16$3 = {
 	key: 0,
 	class: "ai-card-error",
 	role: "alert"
 };
-var _hoisted_21$2 = {
+var _hoisted_17$3 = {
 	key: 1,
 	class: "ai-card-error",
 	role: "alert"
@@ -10158,43 +10177,40 @@ var AiServiceSettings_default = /* @__PURE__ */ defineComponent({
 					}, [
 						createElementVNode("span", _hoisted_6$4, toDisplayString(unref(t)(`serviceSettings.${use}`)), 1),
 						createElementVNode("div", _hoisted_7$4, [
-							createElementVNode("label", _hoisted_8$4, [
-								createElementVNode("span", null, toDisplayString(unref(t)("serviceSettings.model")), 1),
-								createElementVNode("input", mergeProps({
-									class: "ai-input",
-									type: "text",
-									spellcheck: "false",
-									list: __props.loadModels ? `${__props.id}-${use}-models` : void 0,
-									value: settings.value[use]?.model ?? "",
-									placeholder: unref(t)("serviceSettings.modelPlaceholder")
-								}, { ref_for: true }, unref(NO_AUTOFILL), {
-									onFocus: ($event) => suggest(use),
-									onInput: ($event) => setUse(use, "model", $event.target.value.trim())
-								}), null, 16, _hoisted_9$4),
-								__props.loadModels ? (openBlock(), createElementBlock("datalist", {
-									key: 0,
-									id: `${__props.id}-${use}-models`
-								}, [(openBlock(true), createElementBlock(Fragment, null, renderList(suggestions[use] ?? [], (m) => {
-									return openBlock(), createElementBlock("option", {
-										key: m.id,
-										value: m.id
-									}, toDisplayString(m.name || m.id), 9, _hoisted_11$4);
-								}), 128))], 8, _hoisted_10$4)) : createCommentVNode("", true)
-							]),
-							use === "speech" ? (openBlock(), createElementBlock("label", _hoisted_12$4, [createElementVNode("span", null, toDisplayString(unref(t)("serviceSettings.voice")), 1), createElementVNode("input", mergeProps({
-								class: "ai-input",
-								type: "text",
-								spellcheck: "false",
-								value: settings.value.speech?.voice ?? "",
-								placeholder: unref(t)("serviceSettings.modelPlaceholder")
-							}, { ref_for: true }, unref(NO_AUTOFILL), { onInput: _cache[1] || (_cache[1] = ($event) => setUse("speech", "voice", $event.target.value.trim())) }), null, 16, _hoisted_13$4)])) : createCommentVNode("", true),
-							__props.allowlist ? withDirectives((openBlock(), createElementBlock("label", _hoisted_14$4, [createElementVNode("span", null, toDisplayString(unref(t)("serviceSettings.models")), 1), createElementVNode("input", mergeProps({
+							createElementVNode("label", _hoisted_8$4, [createElementVNode("span", null, toDisplayString(unref(t)("serviceSettings.model")), 1), createVNode(AiSuggestInput_default, {
+								"model-value": settings.value[use]?.model ?? "",
+								suggestions: (suggestions[use] ?? []).map((m) => ({
+									value: m.id,
+									label: m.name
+								})),
+								placeholder: unref(t)("serviceSettings.modelPlaceholder"),
+								onFocus: ($event) => suggest(use),
+								"onUpdate:modelValue": ($event) => setUse(use, "model", $event.trim())
+							}, null, 8, [
+								"model-value",
+								"suggestions",
+								"placeholder",
+								"onFocus",
+								"onUpdate:modelValue"
+							])]),
+							use === "speech" ? (openBlock(), createElementBlock("label", _hoisted_9$4, [createElementVNode("span", null, toDisplayString(unref(t)("serviceSettings.voice")), 1), createVNode(AiSuggestInput_default, {
+								"model-value": settings.value.speech?.voice ?? "",
+								suggestions: unref(speechVoices)(suggestions.speech, settings.value.speech?.model ?? ""),
+								placeholder: unref(t)("serviceSettings.modelPlaceholder"),
+								onFocus: _cache[1] || (_cache[1] = ($event) => suggest("speech")),
+								"onUpdate:modelValue": _cache[2] || (_cache[2] = ($event) => setUse("speech", "voice", $event.trim()))
+							}, null, 8, [
+								"model-value",
+								"suggestions",
+								"placeholder"
+							])])) : createCommentVNode("", true),
+							__props.allowlist ? withDirectives((openBlock(), createElementBlock("label", _hoisted_10$4, [createElementVNode("span", null, toDisplayString(unref(t)("serviceSettings.models")), 1), createElementVNode("input", mergeProps({
 								class: "ai-input",
 								type: "text",
 								spellcheck: "false",
 								value: (settings.value[use]?.models ?? []).join(", "),
 								placeholder: unref(t)("serviceSettings.modelsPlaceholder")
-							}, { ref_for: true }, unref(NO_AUTOFILL), { onChange: ($event) => setUse(use, "models", modelList($event.target.value)) }), null, 16, _hoisted_15$4)])), [[unref(vTooltip), unref(t)("serviceSettings.modelsHint")]]) : createCommentVNode("", true)
+							}, { ref_for: true }, unref(NO_AUTOFILL), { onChange: ($event) => setUse(use, "models", modelList($event.target.value)) }), null, 16, _hoisted_11$4)])), [[unref(vTooltip), unref(t)("serviceSettings.modelsHint")]]) : createCommentVNode("", true)
 						]),
 						(openBlock(), createElementBlock(Fragment, null, renderList([
 							"",
@@ -10203,7 +10219,7 @@ var AiServiceSettings_default = /* @__PURE__ */ defineComponent({
 							".models",
 							".body"
 						], (field) => {
-							return openBlock(), createElementBlock(Fragment, { key: field }, [message(use + field) ? (openBlock(), createElementBlock("p", _hoisted_16$3, toDisplayString(message(use + field)), 1)) : createCommentVNode("", true)], 64);
+							return openBlock(), createElementBlock(Fragment, { key: field }, [message(use + field) ? (openBlock(), createElementBlock("p", _hoisted_12$4, toDisplayString(message(use + field)), 1)) : createCommentVNode("", true)], 64);
 						}), 64))
 					]);
 				}), 128)),
@@ -10229,8 +10245,8 @@ var AiServiceSettings_default = /* @__PURE__ */ defineComponent({
 							target: "_blank",
 							rel: "noopener noreferrer",
 							class: "ai-icon-btn ai-sm",
-							onClick: _cache[2] || (_cache[2] = withModifiers(() => {}, ["stop"]))
-						}, [createVNode(unref(BookOpen))], 8, _hoisted_18$3)), [[unref(vTooltip), unref(t)("connections.docs")]]) : createCommentVNode("", true)
+							onClick: _cache[3] || (_cache[3] = withModifiers(() => {}, ["stop"]))
+						}, [createVNode(unref(BookOpen))], 8, _hoisted_14$4)), [[unref(vTooltip), unref(t)("connections.docs")]]) : createCommentVNode("", true)
 					]),
 					createElementVNode("textarea", mergeProps({
 						class: "ai-input ai-mono ai-json-text",
@@ -10239,9 +10255,9 @@ var AiServiceSettings_default = /* @__PURE__ */ defineComponent({
 						value: text.value,
 						"aria-label": unref(t)("serviceSettings.json"),
 						"aria-invalid": !!jsonError.value
-					}, unref(NO_AUTOFILL), { onInput: _cache[3] || (_cache[3] = ($event) => onJson($event.target.value)) }), null, 16, _hoisted_19$3),
-					jsonError.value ? (openBlock(), createElementBlock("p", _hoisted_20$3, toDisplayString(jsonError.value), 1)) : message("") ? (openBlock(), createElementBlock("p", _hoisted_21$2, toDisplayString(message("")), 1)) : createCommentVNode("", true)
-				], 8, _hoisted_17$3)
+					}, unref(NO_AUTOFILL), { onInput: _cache[4] || (_cache[4] = ($event) => onJson($event.target.value)) }), null, 16, _hoisted_15$4),
+					jsonError.value ? (openBlock(), createElementBlock("p", _hoisted_16$3, toDisplayString(jsonError.value), 1)) : message("") ? (openBlock(), createElementBlock("p", _hoisted_17$3, toDisplayString(message("")), 1)) : createCommentVNode("", true)
+				], 8, _hoisted_13$4)
 			]);
 		};
 	}
@@ -10302,6 +10318,13 @@ var AiKeyPoolCard_default = /* @__PURE__ */ defineComponent({
 		const keysUrl = computed(() => safeLink(props.connection.keysUrl));
 		const usageUrl = computed(() => safeLink(props.connection.usageUrl));
 		const uses = computed(() => service.value === "anthropic-claude-platform" ? ["chat"] : void 0);
+		/** the pool's own model list of a use, which suggests models and voices in the settings */
+		async function loadModels(use) {
+			const id = props.connection.id;
+			if (use === "chat") await props.ai.loadModels(id);
+			else await props.ai.loadMediaModels(id);
+			return (use === "chat" ? props.ai.state.models : use === "image" ? props.ai.state.imageModels : props.ai.state.speechModels)[id]?.items ?? [];
+		}
 		const draft = ref({ ...props.pool.settings });
 		const valid = ref(true);
 		const saved = ref(false);
@@ -10402,6 +10425,7 @@ var AiKeyPoolCard_default = /* @__PURE__ */ defineComponent({
 						id: `ai-pool-${__props.connection.id}`,
 						uses: uses.value,
 						"docs-url": __props.connection.docsUrl,
+						"load-models": loadModels,
 						onValid: _cache[3] || (_cache[3] = ($event) => valid.value = $event)
 					}, null, 8, [
 						"modelValue",
@@ -10804,40 +10828,37 @@ var _hoisted_43 = {
 	key: 0,
 	class: "ai-spinner"
 };
-var _hoisted_44 = ["placeholder", "aria-label"];
-var _hoisted_45 = ["disabled"];
-var _hoisted_46 = {
+var _hoisted_44 = ["disabled"];
+var _hoisted_45 = {
 	key: 0,
 	class: "ai-card-error"
 };
-var _hoisted_47 = {
+var _hoisted_46 = {
 	key: 1,
 	class: "ai-field"
 };
-var _hoisted_48 = {
+var _hoisted_47 = {
 	class: "ai-field-label",
 	for: "ai-settings-image"
 };
-var _hoisted_49 = ["value"];
-var _hoisted_50 = { value: "" };
-var _hoisted_51 = ["label"];
-var _hoisted_52 = ["value"];
-var _hoisted_53 = {
+var _hoisted_48 = ["value"];
+var _hoisted_49 = { value: "" };
+var _hoisted_50 = ["label"];
+var _hoisted_51 = ["value"];
+var _hoisted_52 = {
 	key: 2,
 	class: "ai-field"
 };
-var _hoisted_54 = {
+var _hoisted_53 = {
 	class: "ai-field-label",
 	for: "ai-settings-speech"
 };
-var _hoisted_55 = { class: "ai-model-row" };
-var _hoisted_56 = ["value"];
-var _hoisted_57 = { value: "" };
-var _hoisted_58 = ["label"];
-var _hoisted_59 = ["value"];
-var _hoisted_60 = ["aria-label", "value"];
-var _hoisted_61 = ["value"];
-var _hoisted_62 = { class: "ai-field ai-switches" };
+var _hoisted_54 = { class: "ai-model-row" };
+var _hoisted_55 = ["value"];
+var _hoisted_56 = { value: "" };
+var _hoisted_57 = ["label"];
+var _hoisted_58 = ["value"];
+var _hoisted_59 = { class: "ai-field ai-switches" };
 // src/components/AiSettings.vue
 var AiSettings_default = /* @__PURE__ */ defineComponent({
 	__name: "AiSettings",
@@ -10861,6 +10882,13 @@ var AiSettings_default = /* @__PURE__ */ defineComponent({
 		const pools = ref({});
 		const poolsError = ref("");
 		const customModel = ref("");
+		/** the typed voice, saved as it changes. A voice the model's list does not name is allowed. */
+		const voiceDraft = ref(ai.speechVoice);
+		watch(() => ai.speechVoice, (v) => voiceDraft.value = v);
+		watch(voiceDraft, (v) => {
+			const voice = v.trim();
+			if (voice && voice !== ai.speechVoice) ai.selectSpeechVoice(voice);
+		});
 		const confirmingClear = ref(false);
 		const clearing = ref(false);
 		const clearError = ref("");
@@ -11044,25 +11072,32 @@ var AiSettings_default = /* @__PURE__ */ defineComponent({
 							createElementVNode("form", {
 								class: "ai-model-row",
 								onSubmit: withModifiers(useCustom, ["prevent"])
-							}, [withDirectives(createElementVNode("input", mergeProps({
+							}, [createVNode(AiSuggestInput_default, {
+								modelValue: customModel.value,
 								"onUpdate:modelValue": _cache[3] || (_cache[3] = ($event) => customModel.value = $event),
-								type: "text",
-								spellcheck: "false",
-								class: "ai-input",
+								suggestions: (models.value?.items ?? []).map((m) => ({
+									value: m.id,
+									label: m.name
+								})),
 								placeholder: unref(t)("model.customPlaceholder"),
 								"aria-label": unref(t)("model.customPlaceholder")
-							}, unref(NO_AUTOFILL)), null, 16, _hoisted_44), [[vModelText, customModel.value]]), createElementVNode("button", {
+							}, null, 8, [
+								"modelValue",
+								"suggestions",
+								"placeholder",
+								"aria-label"
+							]), createElementVNode("button", {
 								type: "submit",
 								class: "ai-btn ai-sm",
 								disabled: !customModel.value.trim()
-							}, toDisplayString(unref(t)("connections.save")), 9, _hoisted_45)], 32),
-							models.value?.error ? (openBlock(), createElementBlock("p", _hoisted_46, toDisplayString(models.value.error), 1)) : createCommentVNode("", true)
+							}, toDisplayString(unref(t)("connections.save")), 9, _hoisted_44)], 32),
+							models.value?.error ? (openBlock(), createElementBlock("p", _hoisted_45, toDisplayString(models.value.error), 1)) : createCommentVNode("", true)
 						])) : createCommentVNode("", true),
-						imageGroups.value.length ? (openBlock(), createElementBlock("div", _hoisted_47, [createElementVNode("label", _hoisted_48, toDisplayString(unref(t)("media.images")), 1), createElementVNode("select", mergeProps({
+						imageGroups.value.length ? (openBlock(), createElementBlock("div", _hoisted_46, [createElementVNode("label", _hoisted_47, toDisplayString(unref(t)("media.images")), 1), createElementVNode("select", mergeProps({
 							id: "ai-settings-image",
 							class: "ai-input",
 							value: imageValue.value
-						}, unref(NO_AUTOFILL), { onChange: _cache[4] || (_cache[4] = ($event) => pickMedia($event, unref(ai).selectImageModel)) }), [createElementVNode("option", _hoisted_50, toDisplayString(unref(t)("media.off")), 1), (openBlock(true), createElementBlock(Fragment, null, renderList(imageGroups.value, (g) => {
+						}, unref(NO_AUTOFILL), { onChange: _cache[4] || (_cache[4] = ($event) => pickMedia($event, unref(ai).selectImageModel)) }), [createElementVNode("option", _hoisted_49, toDisplayString(unref(t)("media.off")), 1), (openBlock(true), createElementBlock(Fragment, null, renderList(imageGroups.value, (g) => {
 							return openBlock(), createElementBlock("optgroup", {
 								key: g.connection.id,
 								label: g.connection.name
@@ -11070,14 +11105,14 @@ var AiSettings_default = /* @__PURE__ */ defineComponent({
 								return openBlock(), createElementBlock("option", {
 									key: m.id,
 									value: choiceKey(g.connection.id, m.id)
-								}, toDisplayString(m.name || m.id), 9, _hoisted_52);
-							}), 128))], 8, _hoisted_51);
-						}), 128))], 16, _hoisted_49)])) : createCommentVNode("", true),
-						speechGroups.value.length ? (openBlock(), createElementBlock("div", _hoisted_53, [createElementVNode("label", _hoisted_54, toDisplayString(unref(t)("media.speech")), 1), createElementVNode("div", _hoisted_55, [createElementVNode("select", mergeProps({
+								}, toDisplayString(m.name || m.id), 9, _hoisted_51);
+							}), 128))], 8, _hoisted_50);
+						}), 128))], 16, _hoisted_48)])) : createCommentVNode("", true),
+						speechGroups.value.length ? (openBlock(), createElementBlock("div", _hoisted_52, [createElementVNode("label", _hoisted_53, toDisplayString(unref(t)("media.speech")), 1), createElementVNode("div", _hoisted_54, [createElementVNode("select", mergeProps({
 							id: "ai-settings-speech",
 							class: "ai-input",
 							value: speechValue.value
-						}, unref(NO_AUTOFILL), { onChange: _cache[5] || (_cache[5] = ($event) => pickMedia($event, unref(ai).selectSpeechModel)) }), [createElementVNode("option", _hoisted_57, toDisplayString(unref(t)("media.off")), 1), (openBlock(true), createElementBlock(Fragment, null, renderList(speechGroups.value, (g) => {
+						}, unref(NO_AUTOFILL), { onChange: _cache[5] || (_cache[5] = ($event) => pickMedia($event, unref(ai).selectSpeechModel)) }), [createElementVNode("option", _hoisted_56, toDisplayString(unref(t)("media.off")), 1), (openBlock(true), createElementBlock(Fragment, null, renderList(speechGroups.value, (g) => {
 							return openBlock(), createElementBlock("optgroup", {
 								key: g.connection.id,
 								label: g.connection.name
@@ -11085,20 +11120,22 @@ var AiSettings_default = /* @__PURE__ */ defineComponent({
 								return openBlock(), createElementBlock("option", {
 									key: m.id,
 									value: choiceKey(g.connection.id, m.id)
-								}, toDisplayString(m.name || m.id), 9, _hoisted_59);
-							}), 128))], 8, _hoisted_58);
-						}), 128))], 16, _hoisted_56), unref(ai).speechReady && unref(ai).speechVoices.length ? (openBlock(), createElementBlock("select", mergeProps({
+								}, toDisplayString(m.name || m.id), 9, _hoisted_58);
+							}), 128))], 8, _hoisted_57);
+						}), 128))], 16, _hoisted_55), unref(ai).speechReady ? (openBlock(), createBlock(AiSuggestInput_default, {
 							key: 0,
-							class: "ai-input",
-							"aria-label": unref(t)("media.voice"),
-							value: unref(ai).speechVoice
-						}, unref(NO_AUTOFILL), { onChange: _cache[6] || (_cache[6] = ($event) => unref(ai).selectSpeechVoice($event.target.value)) }), [(openBlock(true), createElementBlock(Fragment, null, renderList(unref(ai).speechVoices, (v) => {
-							return openBlock(), createElementBlock("option", {
-								key: v,
-								value: v
-							}, toDisplayString(v), 9, _hoisted_61);
-						}), 128))], 16, _hoisted_60)) : createCommentVNode("", true)])])) : createCommentVNode("", true),
-						createElementVNode("div", _hoisted_62, [createVNode(AiSwitch_default, {
+							modelValue: voiceDraft.value,
+							"onUpdate:modelValue": _cache[6] || (_cache[6] = ($event) => voiceDraft.value = $event),
+							suggestions: unref(ai).speechVoices,
+							placeholder: unref(t)("media.voice"),
+							"aria-label": unref(t)("media.voice")
+						}, null, 8, [
+							"modelValue",
+							"suggestions",
+							"placeholder",
+							"aria-label"
+						])) : createCommentVNode("", true)])])) : createCommentVNode("", true),
+						createElementVNode("div", _hoisted_59, [createVNode(AiSwitch_default, {
 							modelValue: autoWrites.value,
 							"onUpdate:modelValue": _cache[7] || (_cache[7] = ($event) => autoWrites.value = $event),
 							label: unref(t)("connections.autoWrites")
@@ -11512,4 +11549,4 @@ var AiSiteSettings_default = /* @__PURE__ */ defineComponent({
 		};
 	}
 });
-export { AI_KEY, AiChatLog_default as AiChatLog, AiComposer_default as AiComposer, AiError, AiHistory_default as AiHistory, AiMarkdown_default as AiMarkdown, AiModelSwitch_default as AiModelSwitch, AiResourcePreview_default as AiResourcePreview, AiSettings_default as AiSettings, AiSidebar_default as AiSidebar, AiSiteSettings_default as AiSiteSettings, DEFAULT_PREFERENCES, MCP_PROTOCOL_VERSION, McpError, SERVICES, SKILLS_EXTENSION, ServerFieldsError, createAi, createBrowserKeys, createBrowserToolHost, createLocalConversationStore, createLocalPreferencesStore, createMcpClient, createServerBackend, createSiteAdmin, declaresSkills, en, hasKeyPools, mergeBackends, renderMarkdown, resourceLinks, sanitizeHtml, sk, useAi };
+export { AI_KEY, AiChatLog_default as AiChatLog, AiComposer_default as AiComposer, AiError, AiHistory_default as AiHistory, AiMarkdown_default as AiMarkdown, AiModelSwitch_default as AiModelSwitch, AiResourcePreview_default as AiResourcePreview, AiSettings_default as AiSettings, AiSidebar_default as AiSidebar, AiSiteSettings_default as AiSiteSettings, AiSuggestInput_default as AiSuggestInput, DEFAULT_PREFERENCES, MCP_PROTOCOL_VERSION, McpError, SERVICES, SKILLS_EXTENSION, ServerFieldsError, completeSuggestion, createAi, createBrowserKeys, createBrowserToolHost, createLocalConversationStore, createLocalPreferencesStore, createMcpClient, createServerBackend, createSiteAdmin, declaresSkills, en, hasKeyPools, mergeBackends, renderMarkdown, resourceLinks, sanitizeHtml, sk, speechVoices, useAi };

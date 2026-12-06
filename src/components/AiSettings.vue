@@ -10,6 +10,7 @@ import { NO_AUTOFILL } from "../ui/autofill";
 import { useAiInstance } from "../ui/composables";
 import AiKeyPoolCard from "./AiKeyPoolCard.vue";
 import AiLoginCard from "./AiLoginCard.vue";
+import AiSuggestInput from "./AiSuggestInput.vue";
 import AiSwitch from "./AiSwitch.vue";
 
 const props = defineProps<{ ai?: Ai }>();
@@ -30,6 +31,16 @@ const models = computed(() => (ai.connection ? state.models[ai.connection.id] : 
 const pools = ref<Partial<Record<KeyServiceId, BrowserPool>>>({});
 const poolsError = ref("");
 const customModel = ref("");
+/** the typed voice, saved as it changes. A voice the model's list does not name is allowed. */
+const voiceDraft = ref(ai.speechVoice);
+watch(
+  () => ai.speechVoice,
+  (v) => (voiceDraft.value = v),
+);
+watch(voiceDraft, (v) => {
+  const voice = v.trim();
+  if (voice && voice !== ai.speechVoice) void ai.selectSpeechVoice(voice);
+});
 const confirmingClear = ref(false);
 const clearing = ref(false);
 const clearError = ref("");
@@ -204,7 +215,7 @@ onMounted(() => void ai.init().then(() => ai.refreshConnections()));
             <span v-if="models?.loading" class="ai-spinner" />
           </div>
           <form class="ai-model-row" @submit.prevent="useCustom">
-            <input v-model="customModel" type="text" spellcheck="false" class="ai-input" :placeholder="t('model.customPlaceholder')" :aria-label="t('model.customPlaceholder')" v-bind="NO_AUTOFILL" />
+            <AiSuggestInput v-model="customModel" :suggestions="(models?.items ?? []).map((m) => ({ value: m.id, label: m.name }))" :placeholder="t('model.customPlaceholder')" :aria-label="t('model.customPlaceholder')" />
             <button type="submit" class="ai-btn ai-sm" :disabled="!customModel.trim()">{{ t("connections.save") }}</button>
           </form>
           <p v-if="models?.error" class="ai-card-error">{{ models.error }}</p>
@@ -227,9 +238,7 @@ onMounted(() => void ai.init().then(() => ai.refreshConnections()));
                 <option v-for="m in g.items" :key="m.id" :value="choiceKey(g.connection.id, m.id)">{{ m.name || m.id }}</option>
               </optgroup>
             </select>
-            <select v-if="ai.speechReady && ai.speechVoices.length" class="ai-input" :aria-label="t('media.voice')" :value="ai.speechVoice" v-bind="NO_AUTOFILL" @change="ai.selectSpeechVoice(($event.target as HTMLSelectElement).value)">
-              <option v-for="v in ai.speechVoices" :key="v" :value="v">{{ v }}</option>
-            </select>
+            <AiSuggestInput v-if="ai.speechReady" v-model="voiceDraft" :suggestions="ai.speechVoices" :placeholder="t('media.voice')" :aria-label="t('media.voice')" />
           </div>
         </div>
         <div class="ai-field ai-switches">

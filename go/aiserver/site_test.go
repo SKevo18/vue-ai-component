@@ -465,7 +465,7 @@ func TestSiteSettings(t *testing.T) {
 		t.Fatalf("image body = %v", sent)
 	}
 	rec := e.call("alice", http.MethodGet, "/openai-platform/speech-models", "")
-	e.expect(rec, http.StatusOK, `{"id":"gpt-otter-tts","name":"gpt-otter-tts","voices":["cedar","marin",`, "allowlisted speech models, the voice first")
+	e.expect(rec, http.StatusOK, `{"models":[{"id":"gpt-otter-tts","name":"gpt-otter-tts","voices":["cedar"]},{"id":"tts-otter-hd","name":"tts-otter-hd","voices":["cedar"]}]}`, "allowlisted speech models carry only the settings voice")
 	e.media("alice", "/openai-platform/speech", `{"model":"tts-otter-hd","text":"Ahoj"}`)
 	if sent := f.lastBody(t); sent["voice"] != "cedar" {
 		t.Fatalf("speech body = %v", sent)

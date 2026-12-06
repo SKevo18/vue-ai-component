@@ -372,7 +372,7 @@ describe("browser key media", () => {
     expect(await keys.models("openai-platform")).toEqual([{ id: "gpt-5" }]);
     expect(await keys.imageModels("openai-platform")).toEqual([{ id: "gpt-image-1.5" }, { id: "gpt-image-1" }]);
     const speech = await keys.speechModels("openai-platform");
-    expect(speech.map((m) => [m.id, m.voices?.[0]])).toEqual([["gpt-4o-mini-tts", "marin"], ["tts-1-hd", "alloy"], ["tts-1", "alloy"]]);
+    expect(speech).toEqual([{ id: "gpt-4o-mini-tts" }, { id: "tts-1-hd" }, { id: "tts-1" }]);
   });
 
   it("sends an OpenAI image request and decodes the first image", async () => {
@@ -399,7 +399,7 @@ describe("browser key media", () => {
     expect((await keys.models("google-studio")).map((m) => m.id)).toEqual(["gemini-3-pro"]);
     expect((await keys.imageModels("google-studio")).map((m) => m.id)).toEqual(["gemini-2.5-flash-image"]);
     const speech = await keys.speechModels("google-studio");
-    expect(speech.map((m) => [m.id, m.voices?.[0]])).toEqual([["gemini-2.5-flash-preview-tts", "Kore"]]);
+    expect(speech.map((m) => [m.id, m.voices])).toEqual([["gemini-2.5-flash-preview-tts", undefined]]);
   });
 
   it("asks Gemini for an image in the nearest aspect ratio and decodes the inline data", async () => {

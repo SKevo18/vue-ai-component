@@ -79,15 +79,10 @@ export function geminiInline(answer: GeminiAnswer, what: "image" | "audio"): Med
   throw new AiError("bad_request", said || `The model returned no ${what}${reason ? ` (${reason})` : ""}.`);
 }
 
-export const OPENAI_VOICES = ["marin", "alloy", "ash", "ballad", "cedar", "coral", "echo", "fable", "nova", "onyx", "sage", "shimmer", "verse"];
-/** tts-1 and tts-1-hd know only the older voices */
-const OPENAI_TTS1_VOICES = ["alloy", "ash", "coral", "echo", "fable", "nova", "onyx", "sage", "shimmer"];
-
-export const GEMINI_VOICES = [
-  "Kore", "Zephyr", "Puck", "Charon", "Fenrir", "Leda", "Orus", "Aoede", "Callirrhoe", "Autonoe", "Enceladus", "Iapetus", "Umbriel", "Algieba", "Despina",
-  "Erinome", "Algenib", "Rasalgethi", "Laomedeia", "Achernar", "Alnilam", "Schedar", "Gacrux", "Pulcherrima", "Achird", "Zubenelgenubi", "Vindemiatrix",
-  "Sadachbia", "Sadaltager", "Sulafat",
-];
+/** the voices requests use when none is given. tts-1 and tts-1-hd know only the older voices. */
+const OPENAI_DEFAULT_VOICE = "marin";
+const OPENAI_TTS1_DEFAULT_VOICE = "alloy";
+const GEMINI_DEFAULT_VOICE = "Kore";
 
 const isTts1 = (model: string) => /^tts-1/.test(model);
 
@@ -97,13 +92,13 @@ export function openaiSpeechModels(list: { id: string; created?: number }[]): Ai
   return list
     .filter((m) => /tts/.test(m.id))
     .toSorted((a, b) => rank(a.id) - rank(b.id) || (b.created ?? 0) - (a.created ?? 0))
-    .map((m) => ({ id: m.id, voices: isTts1(m.id) ? OPENAI_TTS1_VOICES : OPENAI_VOICES }));
+    .map((m) => ({ id: m.id }));
 }
 
 export function openaiSpeechBody(request: SpeechRequest): Record<string, unknown> {
   const { model, text, instructions } = request;
-  const voices = isTts1(model) ? OPENAI_TTS1_VOICES : OPENAI_VOICES;
-  return { model, input: text, voice: request.voice || voices[0], response_format: request.format ?? "mp3", ...(instructions && !isTts1(model) && { instructions }) };
+  const voice = request.voice || (isTts1(model) ? OPENAI_TTS1_DEFAULT_VOICE : OPENAI_DEFAULT_VOICE);
+  return { model, input: text, voice, response_format: request.format ?? "mp3", ...(instructions && !isTts1(model) && { instructions }) };
 }
 
 export const audioType = (format: SpeechRequest["format"]) => (format === "wav" ? "audio/wav" : "audio/mpeg");
@@ -123,7 +118,7 @@ export function geminiVerbatim(model: string): boolean {
 export function geminiSpeechBody(request: SpeechRequest): Record<string, unknown> {
   const style = request.instructions?.trim().replace(/[\s:]+$/, "");
   const verbatim = geminiVerbatim(request.model);
-  const voice = request.voice || GEMINI_VOICES[0];
+  const voice = request.voice || GEMINI_DEFAULT_VOICE;
   const part = !style ? { text: request.text } : verbatim ? { text: request.text, speech_metadata: { style } } : { text: `${style}: ${request.text}` };
   return {
     contents: [{ role: "user", parts: [part] }],

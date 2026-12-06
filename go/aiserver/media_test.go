@@ -118,7 +118,7 @@ func TestKeyMedia(t *testing.T) {
 		} `json:"models"`
 	}
 	_ = json.Unmarshal(rec.Body.Bytes(), &speech)
-	if len(speech.Models) != 3 || speech.Models[0].ID != "gpt-4o-mini-tts" || speech.Models[1].ID != "tts-1-hd" || speech.Models[2].ID != "tts-1" || speech.Models[0].Voices[0] != "marin" || speech.Models[2].Voices[0] != "alloy" {
+	if len(speech.Models) != 3 || speech.Models[0].ID != "gpt-4o-mini-tts" || speech.Models[1].ID != "tts-1-hd" || speech.Models[2].ID != "tts-1" || speech.Models[0].Voices != nil {
 		t.Fatalf("openai speech models: %s", rec.Body.String())
 	}
 
@@ -142,7 +142,7 @@ func TestKeyMedia(t *testing.T) {
 	}
 
 	e.expect(e.call("alice", http.MethodGet, "/google-studio/image-models", ""), http.StatusOK, `{"models":[{"id":"gemini-2.5-flash-image","name":"Nano Banana"}]}`, "gemini image models")
-	e.expect(e.call("alice", http.MethodGet, "/google-studio/speech-models", ""), http.StatusOK, `{"models":[{"id":"gemini-2.5-flash-preview-tts","name":"Flash TTS","voices":["Kore",`, "gemini speech models")
+	e.expect(e.call("alice", http.MethodGet, "/google-studio/speech-models", ""), http.StatusOK, `{"models":[{"id":"gemini-2.5-flash-preview-tts","name":"Flash TTS"}]}`, "gemini speech models carry no voices")
 	e.media("alice", "/google-studio/images", `{"model":"gemini-2.5-flash-image","prompt":"fox","size":"1536x1024"}`)
 	req, sent := last()
 	config, _ := sent["generationConfig"].(map[string]any)

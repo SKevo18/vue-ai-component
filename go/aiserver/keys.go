@@ -94,9 +94,6 @@ func (openaiVendor) speechModels(ctx context.Context, h *Handler, c *Credential)
 		return 2
 	}
 	sort.SliceStable(list, func(i, j int) bool { return rank(list[i].ID) < rank(list[j].ID) })
-	for i := range list {
-		list[i].Voices = openaiSpeechVoices(list[i].ID)
-	}
 	return list, nil
 }
 
@@ -107,10 +104,6 @@ func keyRequest(ctx context.Context, c *Credential, endpoint string, body any) (
 		return nil, err
 	}
 	return newJSONRequest(ctx, http.MethodPost, endpoint, merged)
-}
-
-func (openaiVendor) voices(_ context.Context, _ *Handler, _ *Credential, model string) []string {
-	return openaiSpeechVoices(model)
 }
 
 func (openaiVendor) generateImage(ctx context.Context, h *Handler, c *Credential, in imageRequest) (media, error) {
@@ -125,7 +118,7 @@ func (openaiVendor) generateImage(ctx context.Context, h *Handler, c *Credential
 // synthesizeSpeech calls /v1/audio/speech, which answers the audio bytes. Only the gpt-4o tts models take instructions.
 func (openaiVendor) synthesizeSpeech(ctx context.Context, h *Handler, c *Credential, in speechRequest) (media, error) {
 	format := cmp.Or(in.Format, "mp3")
-	body := map[string]string{"model": in.Model, "input": in.Text, "voice": cmp.Or(in.Voice, openaiSpeechVoices(in.Model)[0]), "response_format": format}
+	body := map[string]string{"model": in.Model, "input": in.Text, "voice": cmp.Or(in.Voice, openaiDefaultVoice(in.Model)), "response_format": format}
 	if in.Instructions != "" && !strings.HasPrefix(in.Model, "tts-1") {
 		body["instructions"] = in.Instructions
 	}
@@ -235,15 +228,7 @@ func (geminiVendor) imageModels(ctx context.Context, h *Handler, c *Credential) 
 }
 
 func (geminiVendor) speechModels(ctx context.Context, h *Handler, c *Credential) ([]modelInfo, error) {
-	list, err := geminiCatalog(ctx, h, c, "speech")
-	for i := range list {
-		list[i].Voices = geminiVoices
-	}
-	return list, err
-}
-
-func (geminiVendor) voices(context.Context, *Handler, *Credential, string) []string {
-	return geminiVoices
+	return geminiCatalog(ctx, h, c, "speech")
 }
 
 // geminiGenerate is a generateContent request of the model.

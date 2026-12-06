@@ -6,7 +6,9 @@ import type { AiModel } from "../backend/types";
 import type { Translate } from "../i18n";
 import { NO_AUTOFILL } from "../ui/autofill";
 import { safeLink } from "../ui/links";
+import { speechVoices } from "../ui/suggest";
 import { vTooltip } from "../ui/tooltip";
+import AiSuggestInput from "./AiSuggestInput.vue";
 
 const props = withDefaults(
   defineProps<{
@@ -124,14 +126,11 @@ async function suggest(use: ServiceUse) {
       <div class="ai-use-fields">
         <label class="ai-use-field">
           <span>{{ t("serviceSettings.model") }}</span>
-          <input class="ai-input" type="text" spellcheck="false" :list="loadModels ? `${id}-${use}-models` : undefined" :value="settings[use]?.model ?? ''" :placeholder="t('serviceSettings.modelPlaceholder')" v-bind="NO_AUTOFILL" @focus="suggest(use)" @input="setUse(use, 'model', ($event.target as HTMLInputElement).value.trim())" />
-          <datalist v-if="loadModels" :id="`${id}-${use}-models`">
-            <option v-for="m in suggestions[use] ?? []" :key="m.id" :value="m.id">{{ m.name || m.id }}</option>
-          </datalist>
+          <AiSuggestInput :model-value="settings[use]?.model ?? ''" :suggestions="(suggestions[use] ?? []).map((m) => ({ value: m.id, label: m.name }))" :placeholder="t('serviceSettings.modelPlaceholder')" @focus="suggest(use)" @update:model-value="setUse(use, 'model', $event.trim())" />
         </label>
         <label v-if="use === 'speech'" class="ai-use-field">
           <span>{{ t("serviceSettings.voice") }}</span>
-          <input class="ai-input" type="text" spellcheck="false" :value="settings.speech?.voice ?? ''" :placeholder="t('serviceSettings.modelPlaceholder')" v-bind="NO_AUTOFILL" @input="setUse('speech', 'voice', ($event.target as HTMLInputElement).value.trim())" />
+          <AiSuggestInput :model-value="settings.speech?.voice ?? ''" :suggestions="speechVoices(suggestions.speech, settings.speech?.model ?? '')" :placeholder="t('serviceSettings.modelPlaceholder')" @focus="suggest('speech')" @update:model-value="setUse('speech', 'voice', $event.trim())" />
         </label>
         <label v-if="allowlist" v-tooltip="t('serviceSettings.modelsHint')" class="ai-use-field ai-use-wide">
           <span>{{ t("serviceSettings.models") }}</span>

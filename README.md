@@ -115,7 +115,7 @@ Each key service has settings, the same JSON for own keys and site keys:
 
 `base_url` replaces the vendor origin, for gateways and proxies. `model` is the default model of a use and `voice` the default voice of speech. They fill requests that name none, and they come first in the model lists, so they are what a user gets without choosing. `models` is the site's allowlist and the browser ignores it. `body` is merged into every request body of the use. Nested objects merge and any other value replaces, and the settings win over the app's request. A document may take at most 64 KiB.
 
-The settings editor is a form over this JSON (base URL, the model of each use, the allowlist on the site, the voice) with a JSON editor of the whole object that follows the form. Invalid JSON shows under the editor and blocks saving.
+The settings editor is a form over this JSON (base URL, the model of each use, the allowlist on the site, the voice) with a JSON editor of the whole object that follows the form. Invalid JSON shows under the editor and blocks saving. The model fields suggest the models the service lists for that use, and the voice field suggests the voices of the default speech model, read from the site's model listing in the admin and from the pool's own listing in the user settings.
 
 ### Sign-ins and site keys on the server
 
@@ -198,12 +198,27 @@ interface AiBackend {
   // ...
   imageModels?(id: string, signal?: AbortSignal): Promise<AiModel[]>; // empty when the connection makes no images
   generateImage?(id: string, request: { model: string; prompt: string; size: string /* WxH */; quality?: "low" | "medium" | "high" | "auto"; background?: "transparent" | "opaque" | "auto" }, signal?: AbortSignal): Promise<{ data: string /* base64 */; mimeType: string }>;
-  speechModels?(id: string, signal?: AbortSignal): Promise<AiModel[]>; // each with `voices`, the default first
+  speechModels?(id: string, signal?: AbortSignal): Promise<AiModel[]>; // `voices` only where the provider's API publishes them, the settings voice first
   synthesizeSpeech?(id: string, request: { model: string; text: string; voice?: string; instructions?: string; format?: "mp3" | "wav" }, signal?: AbortSignal): Promise<{ data: string; mimeType: string }>;
 }
 ```
 
 OpenAI Platform keys make images with the `gpt-image-*` models (`/v1/images/generations`) and speak with the `tts` models (MP3 from `/v1/audio/speech`, `instructions` only for the gpt-4o voices). Google AI Studio keys make images with the generateContent models that have `image` in the id (the size mapped to the nearest of 1:1, 16:9, 9:16, 3:2 and 2:3) and speak with the models that have `tts` in the id (the instructions put in front of the text as a style line, the PCM answer wrapped as WAV). Claude Platform keys make neither. A custom backend may answer raw `audio/L16` PCM, which the harness wraps as WAV too.
+
+The OpenAI and Gemini APIs publish no voice lists, so their speech models come without `voices` and the voice is typed. A request without a voice gets the vendor's usual default. OpenRouter lists the voices of its catalog.
+
+Every model and voice field of the settings is an `AiSuggestInput`, a text input with a datalist where Tab completes a partial value to the first suggestion that starts with it and keeps focus. A second Tab, or a Tab with nothing to complete, moves on as usual. Apps can use the component, or bind Tab completion to their own inputs with `completeSuggestion`. `speechVoices(models, model)` gives the voices of a model in a list, and an empty list when the provider published none.
+
+```vue
+<AiSuggestInput v-model="voice" :suggestions="speechVoices(ai.state.speechModels[id]?.items, model)" placeholder="Voice" />
+```
+
+```ts
+input.addEventListener("keydown", (e) => {
+  const done = e.key === "Tab" && !e.shiftKey ? completeSuggestion(input.value, models.map((m) => m.id)) : null;
+  if (done !== null) (e.preventDefault(), (input.value = done));
+});
+```
 
 OpenRouter keys chat through its Responses API (`/api/v1/responses`, always with `store: false` and without `previous_response_id`, since OpenRouter keeps no state) with the models of `/api/v1/models/user` that write text and call tools. That list needs the key, so it also checks new keys. They make images through `/api/v1/images` with the models of `/api/v1/images/models` that take a text prompt, the size sent as the nearest aspect ratio. They speak through `/api/v1/audio/speech` with the models of the public `/api/v1/audio/speech/models`, which list the voices and formats and are kept for 5 minutes. A request asks for MP3 where the model has it, else WAV, else PCM that the harness wraps as WAV, and sends `instructions` only to models that take them. `createBrowserKeys({ appUrl, appName })` sets the `HTTP-Referer` and `X-OpenRouter-Title` attribution headers (`appUrl` defaults to the page's origin).
 

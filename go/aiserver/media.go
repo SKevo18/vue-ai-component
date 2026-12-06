@@ -35,6 +35,10 @@ type imager interface {
 type speaker interface {
 	speechModels(ctx context.Context, h *Handler, c *Credential) ([]modelInfo, error)
 	synthesizeSpeech(ctx context.Context, h *Handler, c *Credential, in speechRequest) (media, error)
+}
+
+// voicer is a speaker whose API publishes the voices of each speech model.
+type voicer interface {
 	// voices are the voices of a speech model, the default first. c carries the site settings' base URL.
 	voices(ctx context.Context, h *Handler, c *Credential, model string) []string
 }
@@ -276,7 +280,7 @@ func geminiSpeechBody(in speechRequest) map[string]any {
 			part["text"] = style + ": " + in.Text
 		}
 	}
-	name := cmp.Or(in.Voice, geminiVoices[0])
+	name := cmp.Or(in.Voice, geminiDefaultVoice)
 	voice := map[string]any{"prebuiltVoiceConfig": map[string]string{"voiceName": name}}
 	if verbatim {
 		voice = map[string]any{"voice": name}
@@ -364,22 +368,15 @@ func wav(pcm []byte, rate int) []byte {
 	return append(out, pcm...)
 }
 
-var (
-	openaiVoices     = []string{"marin", "alloy", "ash", "ballad", "cedar", "coral", "echo", "fable", "nova", "onyx", "sage", "shimmer", "verse"}
-	openaiTTS1Voices = []string{"alloy", "ash", "coral", "echo", "fable", "nova", "onyx", "sage", "shimmer"}
-	geminiVoices     = []string{
-		"Kore", "Zephyr", "Puck", "Charon", "Fenrir", "Leda", "Orus", "Aoede", "Callirrhoe", "Autonoe", "Enceladus", "Iapetus", "Umbriel", "Algieba", "Despina",
-		"Erinome", "Algenib", "Rasalgethi", "Laomedeia", "Achernar", "Alnilam", "Schedar", "Gacrux", "Pulcherrima", "Achird", "Zubenelgenubi", "Vindemiatrix",
-		"Sadachbia", "Sadaltager", "Sulafat",
-	}
-)
+// geminiDefaultVoice is the voice of a Gemini speech request that names none.
+const geminiDefaultVoice = "Kore"
 
-// openaiSpeechVoices are the voices of an OpenAI speech model. tts-1 and tts-1-hd know only the older ones.
-func openaiSpeechVoices(model string) []string {
+// openaiDefaultVoice is the voice of an OpenAI speech request that names none. tts-1 and tts-1-hd lack marin.
+func openaiDefaultVoice(model string) string {
 	if strings.HasPrefix(model, "tts-1") {
-		return openaiTTS1Voices
+		return "alloy"
 	}
-	return openaiVoices
+	return "marin"
 }
 
 // geminiOther marks generateContent models that are neither chat, image nor speech models.

@@ -33,7 +33,10 @@
 // pool. A service without images or speech answers the media routes with 404 not_supported. Images come from the
 // Codex and Sign in with ChatGPT plans and from the OpenAI, Gemini or OpenRouter keys. Every key service but Claude
 // Platform also speaks. PCM speech (Gemini, and OpenRouter models without mp3 or wav) is answered as WAV. OpenRouter chat
-// takes the Responses dialect and lists only models that call tools.
+// takes the Responses dialect and lists only models that call tools. A speech model lists only the voices its
+// provider's API publishes, which OpenRouter does and OpenAI and Gemini do not, with the site settings' voice in
+// front. A speech request without a voice gets marin on OpenAI (alloy on tts-1 and tts-1-hd) and Kore
+// on Gemini.
 //
 // A site entry of GET status carries "uses" with the settings' default models and voice, and "restricted" with
 // true for each use whose model routes answer the site's allowlist instead of the vendor's list. Unrestricted uses

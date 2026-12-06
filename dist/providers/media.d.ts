@@ -40,8 +40,6 @@ export interface GeminiAnswer {
 }
 /** the first inline data part of a generateContent answer, or an error with the text the model wrote instead */
 export declare function geminiInline(answer: GeminiAnswer, what: "image" | "audio"): MediaContent;
-export declare const OPENAI_VOICES: string[];
-export declare const GEMINI_VOICES: string[];
 /** the tts models of an OpenAI model list, gpt-4o-mini-tts first, then tts-1-hd and tts-1, newest first within each */
 export declare function openaiSpeechModels(list: {
     id: string;

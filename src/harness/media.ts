@@ -5,6 +5,7 @@ import { AiError, errorText } from "../core/types";
 import type { Translate } from "../i18n";
 import { IMAGE_SIZES, playableAudio, type ImageShape } from "../providers/media";
 import type { AiPreferences } from "../stores/preferences";
+import { speechVoices } from "../ui/suggest";
 import { usableConnections } from "./connections";
 import type { AiState, GenerateImageOptions, MediaChoice, SynthesizeSpeechOptions } from "./types";
 
@@ -117,11 +118,9 @@ export interface Media {
 export function createMedia(state: AiState, backend: AiBackend, deps: Dependencies): Media {
   const images = createSelection(state, backend, "image", deps);
   const speech = createSelection(state, backend, "speech", deps);
-  const voices = computed(() => speech.entry.value?.voices ?? []);
-  const voice = computed(() => {
-    const saved = speech.connection.value ? state.preferences.speechVoices[speech.connection.value.id] : undefined;
-    return saved && (!voices.value.length || voices.value.includes(saved)) ? saved : (voices.value[0] ?? "");
-  });
+  const voices = computed(() => (speech.connection.value ? speechVoices(state.speechModels[speech.connection.value.id]?.items, speech.model.value) : []));
+  // a typed voice stays even when the model's list does not name it, since providers accept voices they do not list
+  const voice = computed(() => (speech.connection.value ? state.preferences.speechVoices[speech.connection.value.id] : undefined) || voices.value[0] || "");
 
   return {
     images,

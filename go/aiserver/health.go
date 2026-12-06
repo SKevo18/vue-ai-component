@@ -229,15 +229,15 @@ func (h *Handler) recordHealth(ctx context.Context, svc string, changes map[stri
 func (h *Handler) siteModels(ctx context.Context, t *target, use string, raw bool) ([]modelInfo, error) {
 	set := t.site.settings(t.service)
 	us := set.use(use)
-	sp, speech := t.vendor.(speaker)
-	speech = speech && use == useSpeech
+	vc, published := t.vendor.(voicer)
+	speech := use == useSpeech
 	var list []modelInfo
 	if ids := us.allowlist(); ids != nil && !raw {
 		list = make([]modelInfo, 0, len(ids))
 		for _, id := range ids {
 			m := modelInfo{ID: id, Name: id}
-			if speech {
-				m.Voices = sp.voices(ctx, h, &Credential{base: set.BaseURL}, id)
+			if speech && published {
+				m.Voices = vc.voices(ctx, h, &Credential{base: set.BaseURL}, id)
 			}
 			list = append(list, m)
 		}
