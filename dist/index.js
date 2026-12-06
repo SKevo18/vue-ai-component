@@ -2143,8 +2143,11 @@ function openaiSpeechBody(request) {
 	};
 }
 var audioType = (format) => format === "wav" ? "audio/wav" : "audio/mpeg";
-/** Gemini 3.8 and later TTS models read the text verbatim and take the style as `speech_metadata` beside it */
-function geminiStyleBeside(model) {
+/**
+* Gemini 3.8 and later TTS models read the text verbatim, take the style as `speech_metadata` beside it and the voice
+* as `voiceConfig.voice`, a prebuilt name or a voice library id
+*/
+function geminiVerbatim(model) {
 	const version = /gemini-(\d+)\.(\d+)/.exec(model);
 	if (!version) return false;
 	const [major, minor] = [Number(version[1]), Number(version[2])];
@@ -2153,17 +2156,19 @@ function geminiStyleBeside(model) {
 /** Earlier Gemini TTS models read no separate style, so the instructions lead the text as a line the model does not read aloud */
 function geminiSpeechBody(request) {
 	const style = request.instructions?.trim().replace(/[\s:]+$/, "");
+	const verbatim = geminiVerbatim(request.model);
+	const voice = request.voice || GEMINI_VOICES[0];
 	return {
 		contents: [{
 			role: "user",
-			parts: [!style ? { text: request.text } : geminiStyleBeside(request.model) ? {
+			parts: [!style ? { text: request.text } : verbatim ? {
 				text: request.text,
 				speech_metadata: { style }
 			} : { text: `${style}: ${request.text}` }]
 		}],
 		generationConfig: {
 			responseModalities: ["AUDIO"],
-			speechConfig: { voiceConfig: { prebuiltVoiceConfig: { voiceName: request.voice || GEMINI_VOICES[0] } } }
+			speechConfig: { voiceConfig: verbatim ? { voice } : { prebuiltVoiceConfig: { voiceName: voice } } }
 		}
 	};
 }
@@ -2326,9 +2331,10 @@ function createMedia(state, backend, deps) {
 			};
 		},
 		async synthesizeSpeech(text, options = {}) {
-			const { connection, model } = await speech.target();
+			const { connection, model } = options.connection ? await exact(options.connection, options.model) : await speech.target();
 			if (!backend.synthesizeSpeech) throw new AiError("bad_request", deps.t("media.noSpeech"));
-			const chosen = options.voice || voice.value;
+			const settings = connection.id === speech.connection.value?.id && model === speech.model.value;
+			const chosen = options.voice || (settings ? voice.value : "");
 			const request = {
 				model,
 				text,
@@ -2342,6 +2348,16 @@ function createMedia(state, backend, deps) {
 			};
 		}
 	};
+	/** a connection and model the caller names, when the connection is usable */
+	async function exact(id, model) {
+		await deps.init();
+		const connection = state.connections.find((c) => c.id === id && c.enabled && c.connected);
+		if (!connection || !model) throw new AiError("bad_request", deps.t("media.noSpeech"));
+		return {
+			connection,
+			model
+		};
+	}
 }
 /** the built-in image tool, offered while an image model is chosen */
 function imageTool(generate) {
