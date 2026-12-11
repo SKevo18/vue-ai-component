@@ -182,7 +182,7 @@ func (h *Handler) speech(w http.ResponseWriter, r *http.Request) error {
 // refused prompt or a rate limit reads as such in the browser.
 func writeMedia(w http.ResponseWriter, out media, err error) error {
 	if ge, ok := errors.AsType[*grantError](err); ok {
-		msg := cmp.Or(chatgptErrorText[ge.code], ge.message, ge.code)
+		msg := cmp.Or(ge.message, ge.code)
 		if ge.status >= 400 && ge.status < 500 {
 			return &Error{Status: ge.status, Code: ge.code, Message: msg}
 		}

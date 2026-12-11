@@ -28,10 +28,6 @@ type pendingLogin struct {
 	userCode     string
 	interval     time.Duration
 	lastPoll     time.Time
-	// Sign in with ChatGPT.
-	nonce    string
-	clientID string
-	hostID   string
 	// busy marks a login one request is completing.
 	busy bool
 }

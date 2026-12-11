@@ -2,7 +2,7 @@ import { retryAfter } from "../core/sse";
 import type { Dialect } from "../core/types";
 
 export type KeyServiceId = "openai-platform" | "anthropic-claude-platform" | "google-studio" | "openrouter";
-export type LoginServiceId = "openai-oauth" | "openai-codex" | "anthropic-claude-code" | "google-antigravity";
+export type LoginServiceId = "openai-codex" | "anthropic-claude-code" | "google-antigravity";
 export type ServiceId = KeyServiceId | LoginServiceId;
 
 export interface ServiceInfo {
@@ -53,8 +53,7 @@ export const SERVICES: readonly ServiceInfo[] = [
     docsUrl: "https://openrouter.ai/docs",
     usageUrl: "https://openrouter.ai/activity",
   },
-  { id: "openai-oauth", kind: "login", name: "ChatGPT", dialect: "responses" },
-  { id: "openai-codex", kind: "login", name: "ChatGPT (Codex)", dialect: "responses" },
+  { id: "openai-codex", kind: "login", name: "ChatGPT", dialect: "responses" },
   { id: "anthropic-claude-code", kind: "login", name: "Claude Code", dialect: "messages" },
   { id: "google-antigravity", kind: "login", name: "Google Antigravity", dialect: "generate" },
 ];

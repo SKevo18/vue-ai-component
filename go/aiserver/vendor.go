@@ -48,11 +48,6 @@ type rejectionRetrier interface {
 	retry(h *Handler, status int, body []byte) bool
 }
 
-// errorRewriter rewrites an upstream chat error body before it reaches the browser.
-type errorRewriter interface {
-	rewriteError(body []byte) []byte
-}
-
 // grantError is an OAuth or API error answered by the vendor. header and body are the vendor's answer, kept to judge
 // a site key's health and to pass a chat error on.
 type grantError struct {
@@ -69,12 +64,11 @@ func (e *grantError) Error() string {
 
 // grant is a token response with the identity the vendor reported.
 type grant struct {
-	access, refresh, idToken string
-	expiresIn                int
-	accountID                string
-	email                    string
-	projectID                string
-	clientID, hostID         string
+	access, refresh string
+	expiresIn       int
+	accountID       string
+	email           string
+	projectID       string
 }
 
 type modelInfo struct {

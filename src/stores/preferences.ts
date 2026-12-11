@@ -35,7 +35,6 @@ export interface PreferencesStore {
 
 /** the connection ids before the service ids, and the services they became */
 const OLD_IDS: Record<string, string> = {
-  chatgpt: "openai-oauth",
   codex: "openai-codex",
   claude: "anthropic-claude-code",
   antigravity: "google-antigravity",

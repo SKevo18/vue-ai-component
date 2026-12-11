@@ -263,10 +263,14 @@ func (f fieldErrors) err() error {
 	return &Error{Status: http.StatusUnprocessableEntity, Code: "validation", Message: msg, Fields: f}
 }
 
-// applyAdmin applies an admin change to the document, or names every invalid field and changes nothing that counts.
+// applyAdmin applies an admin change to the document, or names every invalid field and changes nothing that counts. A
+// toggle of a login service this package no longer has is ignored, so that a stale document saves.
 func (h *Handler) applyAdmin(d *siteDoc, in siteAdminInput) error {
 	errs := fieldErrors{}
 	for id, on := range in.Logins {
+		if _, ok := oauthVendors[id]; !ok {
+			continue
+		}
 		if !slices.Contains(h.cfg.Providers, id) {
 			errs["logins."+id] = "This sign-in is not offered here."
 			continue

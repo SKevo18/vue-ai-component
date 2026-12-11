@@ -55,7 +55,7 @@ describe("server backend connections", () => {
     const { backend } = server();
     expect((await backend({ kinds: ["site"] }).connections()).map((c) => c.id)).toEqual(["site:openai-platform", "site:google-studio"]);
     const named = await backend({ services: [{ id: "google-studio", name: "School Gemini" }, "openai-codex"] }).connections();
-    expect(named.map((c) => [c.id, c.name])).toEqual([["site:google-studio", "School Gemini"], ["openai-codex", "ChatGPT (Codex)"]]);
+    expect(named.map((c) => [c.id, c.name])).toEqual([["site:google-studio", "School Gemini"], ["openai-codex", "ChatGPT"]]);
   });
 
   it("sends a site connection to the routes of its service", async () => {
@@ -148,7 +148,7 @@ describe("site admin limits", () => {
 
 describe("site admin client", () => {
   it("calls the admin routes and reads the field paths of a validation error", async () => {
-    const site = { logins: { "openai-oauth": true }, services: {}, env: {} };
+    const site = { logins: { "openai-codex": true }, services: {}, env: {} };
     const calls: string[] = [];
     const fetch = vi.fn<typeof globalThis.fetch>(async (input, init) => {
       const path = String(input).replace("/api/ai", "");

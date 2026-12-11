@@ -41,7 +41,7 @@ export function playgroundBackend(): AiBackend {
 /** an in-memory site document, so the admin settings can be tried without the Go server */
 export function playgroundSiteAdmin(): SiteAdminClient {
   let site: SiteAdmin = {
-    logins: { "openai-oauth": true, "openai-codex": false, "anthropic-claude-code": false, "google-antigravity": false },
+    logins: { "openai-codex": true, "anthropic-claude-code": false, "google-antigravity": false },
     services: {
       "openai-platform": { keys: [], settings: {} },
       openrouter: { keys: [], settings: {} },

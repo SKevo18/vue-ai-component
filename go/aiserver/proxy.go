@@ -131,9 +131,6 @@ func (h *Handler) chat(w http.ResponseWriter, r *http.Request) error {
 	defer func() { _ = resp.Body.Close() }()
 	if resp.StatusCode >= 400 {
 		body, _ := io.ReadAll(io.LimitReader(resp.Body, maxErrorBody))
-		if er, ok := t.vendor.(errorRewriter); ok {
-			body = er.rewriteError(body)
-		}
 		writeVendorError(w, resp.StatusCode, resp.Header, body)
 		return nil
 	}

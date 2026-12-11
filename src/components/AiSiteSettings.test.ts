@@ -5,7 +5,7 @@ import AiSiteSettings from "./AiSiteSettings.vue";
 
 function site(): SiteAdmin {
   return {
-    logins: { "google-antigravity": false, "anthropic-claude-code": false, "openai-codex": false, "openai-oauth": true },
+    logins: { "google-antigravity": false, "anthropic-claude-code": false, "openai-codex": true },
     services: {
       "google-studio": {
         keys: [
@@ -62,7 +62,7 @@ describe("AiSiteSettings", () => {
   it("lists the sign-ins in service order and shows the active model limits of a key", async () => {
     const w = mount(AiSiteSettings, { props: { admin: admin() } });
     await flushPromises();
-    expect(w.findAll(".ai-site-logins .ai-switch-label").map((l) => l.text())).toEqual(["ChatGPT", "ChatGPT (Codex)", "Claude Code", "Google Antigravity"]);
+    expect(w.findAll(".ai-site-logins .ai-switch-label").map((l) => l.text())).toEqual(["ChatGPT", "Claude Code", "Google Antigravity"]);
     const limits = studio(w)?.findAll(".ai-key-limits li") ?? [];
     expect(limits.map((l) => l.findAll("span").map((s) => s.text()))).toEqual([["gemini-otter-image", "usable again in 3 hours"]]);
     w.unmount();
@@ -85,7 +85,7 @@ describe("AiSiteSettings", () => {
     expect(w.get(".ai-site-state").text()).toBe("Unsaved changes");
     await w.get(".ai-site-bar .ai-primary").trigger("click");
     await flushPromises();
-    expect(client.saved[0]?.logins).toEqual({ "openai-oauth": true, "openai-codex": true, "anthropic-claude-code": false, "google-antigravity": false });
+    expect(client.saved[0]?.logins).toEqual({ "openai-codex": true, "anthropic-claude-code": true, "google-antigravity": false });
     expect(client.saved[0]?.services["google-studio"]).toEqual({
       keys: [
         { id: "3f9a1c2b7d4e5f60", label: "School", enabled: true },

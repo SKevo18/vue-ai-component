@@ -4246,7 +4246,6 @@ var DEFAULT_PREFERENCES = {
 };
 /** the connection ids before the service ids, and the services they became */
 var OLD_IDS = {
-	chatgpt: "openai-oauth",
 	codex: "openai-codex",
 	claude: "anthropic-claude-code",
 	antigravity: "google-antigravity",
@@ -4878,15 +4877,9 @@ var SERVICES = [
 		usageUrl: "https://openrouter.ai/activity"
 	},
 	{
-		id: "openai-oauth",
-		kind: "login",
-		name: "ChatGPT",
-		dialect: "responses"
-	},
-	{
 		id: "openai-codex",
 		kind: "login",
-		name: "ChatGPT (Codex)",
+		name: "ChatGPT",
 		dialect: "responses"
 	},
 	{
@@ -5799,10 +5792,6 @@ function mergeBackends(...backends) {
 }
 // src/backend/server.ts
 var LOGIN_DEFAULTS = {
-	"openai-oauth": {
-		login: "paste",
-		hint: "The page after the sign-in does not load. Copy its address and paste it here."
-	},
 	"openai-codex": {
 		login: "device",
 		wire: { reasoning: true }
@@ -6029,7 +6018,7 @@ function createServerBackend(options) {
 			return {
 				kind: "paste",
 				url: data.authorize_url ?? "",
-				hint: overrides.get(id)?.hint ?? LOGIN_DEFAULTS[id]?.hint,
+				hint: overrides.get(id)?.hint,
 				expiresIn: data.expires_in
 			};
 		},

@@ -56,7 +56,6 @@ export interface ServerBackendOptions {
 }
 
 const LOGIN_DEFAULTS: Record<LoginServiceId, Overrides> = {
-  "openai-oauth": { login: "paste", hint: "The page after the sign-in does not load. Copy its address and paste it here." },
   "openai-codex": { login: "device", wire: { reasoning: true } },
   "anthropic-claude-code": { login: "paste" },
   "google-antigravity": { login: "paste" },
@@ -298,7 +297,7 @@ export function createServerBackend(options: ServerBackendOptions): ServerBacken
       const { data } = await call<StartResponse>("POST", `/oauth/${p}/start`);
       logins.set(id, data.login_id);
       if (data.flow === "device") return { kind: "device", url: data.verification_url ?? "", code: data.user_code ?? "", interval: data.interval ?? 5, expiresIn: data.expires_in };
-      return { kind: "paste", url: data.authorize_url ?? "", hint: overrides.get(id)?.hint ?? LOGIN_DEFAULTS[id as LoginServiceId]?.hint, expiresIn: data.expires_in };
+      return { kind: "paste", url: data.authorize_url ?? "", hint: overrides.get(id)?.hint, expiresIn: data.expires_in };
     },
 
     async completeLogin(id, pasted): Promise<LoginResult> {

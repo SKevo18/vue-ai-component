@@ -186,12 +186,12 @@ type envState struct {
 	Status   keyStatus `json:"status,omitzero"`
 }
 
-// loginOn reports the sign-in toggle. Without an entry only openai-oauth is on.
+// loginOn reports the sign-in toggle. Without an entry only openai-codex is on.
 func (d *siteDoc) loginOn(s string) bool {
 	if on, ok := d.Logins[s]; ok {
 		return on
 	}
-	return s == OpenAIOAuth
+	return s == OpenAICodex
 }
 
 func (d *siteDoc) settings(svc string) siteSettings {
@@ -355,8 +355,8 @@ func (h *Handler) updateSite(ctx context.Context, change func(d *siteDoc) error)
 	return d, nil
 }
 
-// readSite loads and opens the stored document. A key without an id gets one derived from its secret, so that it
-// keeps its id until the next save stores it.
+// readSite loads and opens the stored document. Toggles of login services this package no longer has are dropped. A
+// key without an id gets one derived from its secret, so that it keeps its id until the next save stores it.
 func (h *Handler) readSite(ctx context.Context) (*siteDoc, error) {
 	raw, err := h.cfg.SiteStore.LoadSite(ctx)
 	if err != nil {
@@ -375,6 +375,7 @@ func (h *Handler) readSite(ctx context.Context) (*siteDoc, error) {
 	if d.Logins == nil {
 		d.Logins = map[string]bool{}
 	}
+	maps.DeleteFunc(d.Logins, func(id string, _ bool) bool { _, ok := oauthVendors[id]; return !ok })
 	if d.Services == nil {
 		d.Services = map[string]*siteService{}
 	}

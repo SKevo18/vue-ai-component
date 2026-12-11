@@ -26,8 +26,7 @@ describe.skipIf(!go)("createServerBackend against the Go aiserver handler", () =
   it("lists sign-ins before the site pools with the server's gate", async () => {
     const list = await backend("ollie").connections();
     expect(list.map((c) => [c.id, c.kind, c.name, c.enabled, c.connected])).toEqual([
-      ["openai-oauth", "subscription", "ChatGPT", true, false],
-      ["openai-codex", "subscription", "ChatGPT (Codex)", true, false],
+      ["openai-codex", "subscription", "ChatGPT", true, false],
       ["anthropic-claude-code", "subscription", "Claude Code", true, false],
       ["google-antigravity", "subscription", "Google Antigravity", false, false],
       ["site:openai-platform", "site", "OpenAI Platform", true, true],
@@ -36,8 +35,8 @@ describe.skipIf(!go)("createServerBackend against the Go aiserver handler", () =
       ["site:openrouter", "site", "OpenRouter", true, true],
     ]);
     expect(list.find((c) => c.id === "openai-codex")).toMatchObject({ login: "device", dialect: "responses" });
-    const named = await backend("ollie", { services: [{ id: "openai-codex", name: "ChatGPT" }, "google-studio"] }).connections();
-    expect(named.map((c) => [c.id, c.name])).toEqual([["openai-codex", "ChatGPT"], ["site:google-studio", "Google AI Studio"]]);
+    const named = await backend("ollie", { services: [{ id: "openai-codex", name: "ChatGPT plan" }, "google-studio"] }).connections();
+    expect(named.map((c) => [c.id, c.name])).toEqual([["openai-codex", "ChatGPT plan"], ["site:google-studio", "Google AI Studio"]]);
   });
 
   it("signs in with the Codex device code, lists models and streams a chat", async () => {

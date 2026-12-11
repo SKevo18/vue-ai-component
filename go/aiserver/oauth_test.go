@@ -61,7 +61,6 @@ func TestSubscriptionSignIns(t *testing.T) {
 
 	e.expect(e.call("", http.MethodGet, "/status", ""), http.StatusUnauthorized, "unauthorized", "anonymous")
 	e.expect(call(http.MethodPost, "/oauth/nope/start", ""), http.StatusNotFound, "not_found", "unknown service")
-	e.expect(call(http.MethodPost, "/oauth/openai-oauth/start", ""), http.StatusNotFound, "not_found", "service not offered")
 	e.expect(call(http.MethodPost, "/oauth/openai-platform/start", ""), http.StatusNotFound, "not_found", "a key service has no sign-in")
 	e.expect(call(http.MethodGet, "/nope", ""), http.StatusNotFound, "not_found", "unknown route")
 	e.expect(call(http.MethodGet, "/status", ""), http.StatusOK, `"openai-codex":{"kind":"login","enabled":true,"connected":false}`, "initial status")

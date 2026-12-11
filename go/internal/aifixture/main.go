@@ -65,7 +65,7 @@ func (s *store) Accounts(r *http.Request, user string) (map[string]aiserver.Acco
 		if u != user {
 			continue
 		}
-		a := aiserver.Account{Connected: true, Email: v.c.Email, AccountID: v.c.AccountID, ExpiresAt: v.c.ExpiresAt}
+		a := aiserver.Account{Email: v.c.Email, AccountID: v.c.AccountID, ExpiresAt: v.c.ExpiresAt}
 		if fp := fingerprint(r); fp != "" && v.fp != "" {
 			match := fp == v.fp
 			a.KeyMatch = &match
@@ -105,7 +105,7 @@ func (s *store) Delete(_ *http.Request, user, service string) error {
 
 // siteSeed is the site document the fixture starts with, in the plain form a host migration writes.
 const siteSeed = `{"version":1,
-	"logins":{"openai-oauth":true,"openai-codex":true,"anthropic-claude-code":true,"google-antigravity":true},
+	"logins":{"openai-codex":true,"anthropic-claude-code":true,"google-antigravity":true},
 	"services":{
 		"openai-platform":{"keys":[{"id":"otter","label":"Otter","enabled":true,"secret":"good"},{"id":"badger","label":"Badger","enabled":true,"secret":"bad"}]},
 		"google-studio":{"keys":[{"id":"heron","label":"Heron","enabled":true,"secret":"good"}]},
@@ -133,14 +133,13 @@ func (s *site) SaveSite(_ context.Context, doc []byte) error {
 func main() {
 	addr := flag.String("addr", "127.0.0.1:0", "listen address")
 	flag.Parse()
-	vendors, keys, issuer := aiservertest.NewVendors(tb{}), aiservertest.NewKeys(tb{}), aiservertest.NewIssuer(tb{})
+	vendors, keys := aiservertest.NewVendors(tb{}), aiservertest.NewKeys(tb{})
 	base := vendors.BaseURLs()
 	maps.Copy(base, keys.BaseURLs())
-	maps.Copy(base, issuer.BaseURLs())
 	siteDoc := &site{doc: []byte(siteSeed)}
 	cfg := aiserver.Config{
 		Prefix:    "/api/ai/",
-		Providers: []string{aiserver.OpenAIOAuth, aiserver.OpenAICodex, aiserver.ClaudeCode, aiserver.GoogleAntigravity},
+		Providers: []string{aiserver.OpenAICodex, aiserver.ClaudeCode, aiserver.GoogleAntigravity},
 		User: func(r *http.Request) (string, error) {
 			if u := r.Header.Get("X-User"); u != "" {
 				return u, nil

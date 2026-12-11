@@ -1,6 +1,6 @@
 import type { Dialect } from "../core/types";
 export type KeyServiceId = "openai-platform" | "anthropic-claude-platform" | "google-studio" | "openrouter";
-export type LoginServiceId = "openai-oauth" | "openai-codex" | "anthropic-claude-code" | "google-antigravity";
+export type LoginServiceId = "openai-codex" | "anthropic-claude-code" | "google-antigravity";
 export type ServiceId = KeyServiceId | LoginServiceId;
 export interface ServiceInfo {
     id: ServiceId;

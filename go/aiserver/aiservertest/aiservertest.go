@@ -4,20 +4,15 @@
 package aiservertest
 
 import (
-	"crypto"
-	"crypto/rand"
-	"crypto/rsa"
 	"crypto/sha256"
 	"encoding/base64"
 	"encoding/json"
 	"io"
-	"math/big"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
 	"strings"
 	"sync"
-	"time"
 
 	"github.com/SKevo18/vue-ai-component/go/aiserver"
 )
@@ -413,131 +408,8 @@ func openRouter(w http.ResponseWriter, path string, body []byte) bool {
 	return true
 }
 
-// Issuer plays auth.openai.com and api.openai.com for Sign in with ChatGPT: the token exchange with PKCE and
-// rotating refresh tokens (client id oaiapp_test), JWKS, revocation, the model catalog and a Responses stream.
-type Issuer struct {
-	URL string
-	key *rsa.PrivateKey
-
-	sync.Mutex
-	// Nonce is the nonce the next id token carries; the test copies it from the authorize URL.
-	Nonce string
-	// Scope is the scope the next token response grants.
-	Scope string
-	// Code is the one valid authorization code; Challenge the PKCE challenge it was issued for.
-	Code, Challenge string
-	// Access and Refresh are the currently valid tokens.
-	Access, Refresh string
-	// Revoked lists the revoked tokens, Grants the grant types seen.
-	Revoked, Grants []string
-	// LastResp is the last /v1/responses body, LastAuth the bearer of the last API call.
-	LastResp []byte
-	LastAuth string
-	// PlanError, when set, makes /v1/responses fail with this error code.
-	PlanError string
-}
-
 // AntigravityClient is the only OAuth client the Google fake accepts; pass it as aiserver.Config.Antigravity.
 var AntigravityClient = aiserver.OAuthClient{ClientID: "fake-antigravity.apps.googleusercontent.com", ClientSecret: "fake-antigravity-secret"}
-
-// FullScope is the scope a sign-in that allows plan use grants.
-const FullScope = "chatgpt.tokens.use.direct email offline_access openid profile resource.invoke"
-
-// NewIssuer starts an Issuer server, closed when the test ends.
-func NewIssuer(t TB) *Issuer {
-	t.Helper()
-	key, err := rsa.GenerateKey(rand.Reader, 2048)
-	if err != nil {
-		t.Fatal(err)
-	}
-	f := &Issuer{key: key, Scope: FullScope, Code: "code-1", Refresh: "rt-1", Access: "at-1"}
-	srv := httptest.NewServer(f)
-	t.Cleanup(srv.Close)
-	f.URL = srv.URL
-	return f
-}
-
-// BaseURLs points the Sign in with ChatGPT origins at the fake.
-func (f *Issuer) BaseURLs() map[string]string {
-	return map[string]string{"chatgpt.issuer": f.URL, "chatgpt.api": f.URL}
-}
-
-// ServeHTTP implements http.Handler.
-func (f *Issuer) ServeHTTP(w http.ResponseWriter, r *http.Request) {
-	f.Lock()
-	defer f.Unlock()
-	switch r.URL.Path {
-	case "/.well-known/openid-configuration":
-		writeJSON(w, 200, map[string]string{"revocation_endpoint": f.URL + "/api/accounts/oauth/revoke"})
-	case "/.well-known/jwks.json":
-		pub := f.key.PublicKey
-		writeJSON(w, 200, map[string]any{"keys": []map[string]string{{
-			"kty": "RSA", "kid": "k1", "alg": "RS256",
-			"n": base64.RawURLEncoding.EncodeToString(pub.N.Bytes()),
-			"e": base64.RawURLEncoding.EncodeToString(big.NewInt(int64(pub.E)).Bytes()),
-		}}})
-	case "/api/accounts/oauth/token":
-		_ = r.ParseForm()
-		f.Grants = append(f.Grants, r.Form.Get("grant_type"))
-		fail := func(code string) { writeJSON(w, http.StatusBadRequest, map[string]string{"error": code}) }
-		switch r.Form.Get("grant_type") {
-		case "authorization_code":
-			sum := sha256.Sum256([]byte(r.Form.Get("code_verifier")))
-			if r.Form.Get("code") != f.Code || base64.RawURLEncoding.EncodeToString(sum[:]) != f.Challenge || r.Form.Get("redirect_uri") != "http://127.0.0.1:1455/auth/callback" || r.Form.Get("client_id") == "dynamic_agent_client" {
-				fail("invalid_grant")
-				return
-			}
-			f.Code = ""
-		case "refresh_token":
-			if r.Form.Get("refresh_token") != f.Refresh || r.Form.Get("client_id") != "oaiapp_test" {
-				fail("invalid_grant")
-				return
-			}
-			f.Refresh += "r"
-			f.Access += "r"
-		default:
-			fail("unsupported_grant_type")
-			return
-		}
-		resp := map[string]any{"access_token": f.Access, "refresh_token": f.Refresh, "token_type": "Bearer", "expires_in": 3600, "scope": f.Scope}
-		if r.Form.Get("grant_type") == "authorization_code" {
-			resp["id_token"] = f.idToken(r.Form.Get("client_id"))
-		}
-		writeJSON(w, 200, resp)
-	case "/api/accounts/oauth/revoke":
-		_ = r.ParseForm()
-		f.Revoked = append(f.Revoked, r.Form.Get("token"))
-	case "/v1/models":
-		f.LastAuth = r.Header.Get("Authorization")
-		if f.LastAuth != "Bearer "+f.Access {
-			writeJSON(w, http.StatusUnauthorized, map[string]string{"detail": "bad token"})
-			return
-		}
-		writeJSON(w, 200, map[string]any{"models": []map[string]string{{"slug": "gpt-foo", "display_name": "GPT Foo", "visibility": "list"}, {"slug": "gpt-hidden", "display_name": "Hidden", "visibility": "hidden"}}})
-	case "/v1/responses":
-		f.LastAuth = r.Header.Get("Authorization")
-		f.LastResp, _ = io.ReadAll(r.Body)
-		if f.PlanError != "" {
-			writeJSON(w, http.StatusTooManyRequests, map[string]any{"error": map[string]string{"code": f.PlanError, "message": "upstream text", "type": "invalid_request_error"}})
-			return
-		}
-		w.Header().Set("Content-Type", "text/event-stream")
-		w.WriteHeader(http.StatusOK)
-		_, _ = w.Write([]byte("event: response.output_text.delta\ndata: {\"type\":\"response.output_text.delta\",\"delta\":\"hi\"}\n\n"))
-		w.(http.Flusher).Flush()
-		_, _ = w.Write([]byte("event: response.completed\ndata: {\"type\":\"response.completed\"}\n\n"))
-	default:
-		w.WriteHeader(http.StatusNotFound)
-	}
-}
-
-func (f *Issuer) idToken(aud string) string {
-	head := encode(map[string]string{"alg": "RS256", "kid": "k1", "typ": "JWT"})
-	claims := encode(map[string]any{"iss": f.URL, "aud": aud, "sub": "user-sub-1", "email": "x@example.com", "nonce": f.Nonce, "exp": time.Now().Add(time.Hour).Unix(), "iat": time.Now().Unix()})
-	sum := sha256.Sum256([]byte(head + "." + claims))
-	sig, _ := rsa.SignPKCS1v15(rand.Reader, f.key, crypto.SHA256, sum[:])
-	return head + "." + claims + "." + base64.RawURLEncoding.EncodeToString(sig)
-}
 
 // The fake media. Every fake images endpoint answers Image (base64), the OpenAI speech endpoint the bytes of Speech
 // and the Gemini speech one the base64 PCM samples of PCM.

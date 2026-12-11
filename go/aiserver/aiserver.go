@@ -1,6 +1,6 @@
 // Package aiserver is the server side of vue-ai-component's createServerBackend. It signs users in to AI vendors
-// with the subscriptions they already have (ChatGPT through the Codex CLI and through Sign in with ChatGPT, Claude,
-// Google Antigravity), keeps those sign-ins through a host Store, refreshes their tokens and proxies the browser's
+// with the subscriptions they already have (ChatGPT through the Codex CLI, Claude, Google Antigravity),
+// keeps those sign-ins through a host Store, refreshes their tokens and proxies the browser's
 // vendor-native chat requests, streaming the answers back. Key services (OpenAI Platform, Claude Platform, Google
 // AI Studio, OpenRouter) run on the site's own API keys. An admin manages their pools in one document the host stores
 // (SiteStore), read-only keys may come from the environment, and the handler balances them round robin with
@@ -9,7 +9,7 @@
 // The vendors redirect only to addresses registered for their own clients, so a web app on its own domain never
 // receives an OAuth callback. Each flow uses the least painful step its vendor offers instead. Codex has a device
 // code (the user types a short code at OpenAI while the browser polls), Claude and Antigravity end on a vendor page
-// that shows a code to paste back, and Sign in with ChatGPT ends on a loopback address the user pastes back.
+// that shows a code to paste back.
 //
 // Routes, relative to Config.Prefix:
 //
@@ -31,9 +31,7 @@
 //
 // Every route that takes a {service} serves a login service with the user's sign-in and a key service with the site
 // pool. A service without images or speech answers the media routes with 404 not_supported. Images come from the
-// Codex plan and from the OpenAI, Gemini or OpenRouter keys. Sign in with ChatGPT has none, because OpenAI refuses the
-// Images API to those tokens. Every key service but Claude
-// Platform also speaks. PCM speech (Gemini, and OpenRouter models without mp3 or wav) is answered as WAV. OpenRouter chat
+// Codex plan and from the OpenAI, Gemini or OpenRouter keys. Every key service but Claude Platform also speaks. PCM speech (Gemini, and OpenRouter models without mp3 or wav) is answered as WAV. OpenRouter chat
 // takes the Responses dialect and lists only models that call tools. A speech model lists only the voices its
 // provider's API publishes, which OpenRouter does and OpenAI and Gemini do not, with the site settings' voice in
 // front. A speech request without a voice gets marin on OpenAI (alloy on tts-1 and tts-1-hd) and Kore
@@ -72,7 +70,6 @@ const (
 	AnthropicPlatform = "anthropic-claude-platform"
 	GoogleStudio      = "google-studio"
 	OpenRouter        = "openrouter"
-	OpenAIOAuth       = "openai-oauth"
 	OpenAICodex       = "openai-codex"
 	ClaudeCode        = "anthropic-claude-code"
 	GoogleAntigravity = "google-antigravity"
@@ -90,7 +87,7 @@ var keyServices = []string{OpenAIPlatform, AnthropicPlatform, GoogleStudio, Open
 
 var keyVendors = map[string]vendor{OpenAIPlatform: openaiVendor{}, AnthropicPlatform: anthropicVendor{}, GoogleStudio: geminiVendor{}, OpenRouter: openrouterVendor{}}
 
-var oauthVendors = map[string]oauthVendor{OpenAICodex: codexVendor{}, ClaudeCode: claudeVendor{}, GoogleAntigravity: antigravityVendor{}, OpenAIOAuth: chatgptVendor{}}
+var oauthVendors = map[string]oauthVendor{OpenAICodex: codexVendor{}, ClaudeCode: claudeVendor{}, GoogleAntigravity: antigravityVendor{}}
 
 // Config wires a Handler into its host.
 type Config struct {
@@ -123,14 +120,11 @@ type Config struct {
 	// for it and before the first vendor call, for example to count a daily limit. Its error is written as is.
 	SiteUse func(r *http.Request, user, service, use string) error
 	// BaseURLs overrides vendor origins by name. The names are openai, anthropic, gemini, openrouter, codex.issuer,
-	// codex.api, chatgpt.issuer, chatgpt.api, claude.auth, claude.api, google.auth, google.token, google.api and
-	// antigravity.api. A key service's base_url setting wins over these.
+	// codex.api, claude.auth, claude.api, google.auth, google.token, google.api and antigravity.api. A key service's base_url setting wins over these.
 	BaseURLs map[string]string
-	// Originator names the app in the Codex originator header and, unless AgentName is set, in the Sign in with
-	// ChatGPT registration. The Codex CLI itself sends codex_cli_rs.
+	// Originator names the app in the Codex originator header. The Codex CLI itself sends codex_cli_rs.
 	Originator string
-	// AgentName is the app name OpenAI shows when the first Sign in with ChatGPT registers the app. OpenRouter gets
-	// it as X-OpenRouter-Title.
+	// AgentName is the app name OpenRouter gets as X-OpenRouter-Title. Empty uses Originator.
 	AgentName string
 	// AppURL is the app's public address, sent to OpenRouter as HTTP-Referer so that its rankings and analytics
 	// attribute the usage to the app. Empty sends none.
@@ -161,7 +155,6 @@ type Handler struct {
 	logins *logins
 	// the Claude Code version a rejection required, nil means claudeDefaultVersion
 	claudeAdopted atomic.Pointer[string]
-	chatgpt       *chatgptState
 	site          *siteState
 	speechCatalog *speechCatalog
 	// seal opens and seals site key secrets, nil without Config.SiteSecret.
@@ -188,7 +181,7 @@ func New(cfg Config) *Handler {
 	}
 	cfg.Originator = cmp.Or(cfg.Originator, "vue_ai_component")
 	cfg.AgentName = cmp.Or(cfg.AgentName, cfg.Originator)
-	h := &Handler{cfg: cfg, mux: http.NewServeMux(), client: cfg.Client, log: cfg.Log, logins: newLogins(), chatgpt: newChatGPTState(), site: newSiteState(), speechCatalog: &speechCatalog{}}
+	h := &Handler{cfg: cfg, mux: http.NewServeMux(), client: cfg.Client, log: cfg.Log, logins: newLogins(), site: newSiteState(), speechCatalog: &speechCatalog{}}
 	if len(cfg.SiteSecret) > 0 {
 		h.seal = sealer(cfg.SiteSecret)
 	}
@@ -339,7 +332,7 @@ func (h *Handler) statusOf(r *http.Request, user string) (map[string]any, error)
 		if s.Enabled, err = h.loginEnabled(r, user, p); err != nil {
 			return nil, err
 		}
-		if a, ok := accounts[p]; ok && a.Connected {
+		if a, ok := accounts[p]; ok {
 			s.Connected, s.Email, s.AccountID, s.KeyMatch = true, a.Email, a.AccountID, a.KeyMatch
 			if !a.ExpiresAt.IsZero() {
 				t := a.ExpiresAt.UTC()

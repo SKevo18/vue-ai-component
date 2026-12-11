@@ -23,8 +23,8 @@ const (
 	codexProfile       = "https://api.openai.com/profile"
 )
 
-// responsesStripped are the Responses fields the Codex and Sign in with ChatGPT backends reject; store and stream
-// are forced.
+// responsesStripped are the Responses fields the Codex backend rejects; store and stream are
+// forced.
 var responsesStripped = []string{"background", "conversation", "max_output_tokens", "max_tool_calls", "metadata", "moderation", "previous_response_id", "prompt", "prompt_cache_retention", "safety_identifier", "temperature", "top_logprobs", "top_p", "truncation", "user"}
 
 type codexVendor struct{}

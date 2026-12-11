@@ -73,20 +73,17 @@ func (h *Handler) credential(r *http.Request, user, p string) (*Credential, erro
 	return c, nil
 }
 
-// storeGrant updates c with the grant and saves it. A refresh that returns no refresh token or id token keeps the
-// stored one (RFC 6749 section 6), and identity fields the vendor did not report keep their values.
+// storeGrant updates c with the grant and saves it. A refresh that returns no refresh token keeps the stored
+// one (RFC 6749 section 6), and identity fields the vendor did not report keep their values.
 func (h *Handler) storeGrant(r *http.Request, user, p string, c *Credential, g *grant) error {
 	c.Access = g.access
 	c.Refresh = cmp.Or(g.refresh, c.Refresh)
-	c.IDToken = cmp.Or(g.idToken, c.IDToken)
 	if c.Refresh == "" {
 		return errUpstream("The sign-in returned no refresh token. Sign in again.")
 	}
 	c.AccountID = cmp.Or(g.accountID, c.AccountID)
 	c.Email = cmp.Or(g.email, c.Email)
 	c.ProjectID = cmp.Or(g.projectID, c.ProjectID)
-	c.ClientID = cmp.Or(g.clientID, c.ClientID)
-	c.HostID = cmp.Or(g.hostID, c.HostID)
 	expiresIn := g.expiresIn
 	if expiresIn <= 0 {
 		expiresIn = 3600

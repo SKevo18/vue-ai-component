@@ -11,16 +11,13 @@ import (
 // Credential is one user's sign-in to one login service, in plain text. A Store seals it at rest. The handler also
 // passes a site key to the key vendors as a Credential, in fields a Store never sees.
 type Credential struct {
-	// Access and Refresh are the tokens of a sign-in; IDToken is kept by Sign in with ChatGPT for later sign-ins.
-	Access, Refresh, IDToken string
+	// Access and Refresh are the tokens of a sign-in.
+	Access, Refresh string
 	// ExpiresAt is when Access expires.
 	ExpiresAt time.Time
 	// AccountID, Email and ProjectID are the identity the vendor reported. Codex sends AccountID with every request
 	// and Antigravity ProjectID.
 	AccountID, Email, ProjectID string
-	// ClientID and HostID are the Sign in with ChatGPT registration: the client id OpenAI issued and the stable
-	// ext_agent_host_id. They survive a sign-out so that the next sign-in reuses the registration.
-	ClientID, HostID string
 	// key is a site API key, base the service's base_url setting and body the use's body setting of a site attempt.
 	key, base string
 	body      json.RawMessage
@@ -28,15 +25,11 @@ type Credential struct {
 
 // Account is what the status shows of a stored credential, readable without opening its secrets.
 type Account struct {
-	// Connected is false for a registration kept after a sign-out (ClientID or HostID only).
-	Connected        bool
 	Email, AccountID string
 	ExpiresAt        time.Time
 	// KeyMatch reports, for a store that seals with a key the request brings, whether this request's key opens the
 	// credential. Nil when the store does not use one or the request brought none.
 	KeyMatch *bool
-	// ClientID and HostID are Credential's.
-	ClientID, HostID string
 }
 
 // Store keeps the sign-ins of each user and login service, sealed however the host seals secrets. It never holds API
@@ -49,8 +42,7 @@ type Store interface {
 	Load(r *http.Request, user, service string) (*Credential, error)
 	// Save stores the sign-in, replacing any earlier one of the user and service.
 	Save(r *http.Request, user, service string, c *Credential) error
-	// Delete removes the sign-in. A Sign in with ChatGPT store may keep ClientID and HostID. Deleting nothing is not
-	// an error.
+	// Delete removes the sign-in. Deleting nothing is not an error.
 	Delete(r *http.Request, user, service string) error
 }
 

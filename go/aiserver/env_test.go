@@ -51,8 +51,8 @@ func (s *memStore) Accounts(r *http.Request, user string) (map[string]aiserver.A
 		if u != user {
 			continue
 		}
-		a := aiserver.Account{Connected: v.c.Access != "", Email: v.c.Email, AccountID: v.c.AccountID, ExpiresAt: v.c.ExpiresAt, ClientID: v.c.ClientID, HostID: v.c.HostID}
-		if key := r.Header.Get("X-Test-Key"); s.keyed && key != "" && a.Connected {
+		a := aiserver.Account{Email: v.c.Email, AccountID: v.c.AccountID, ExpiresAt: v.c.ExpiresAt}
+		if key := r.Header.Get("X-Test-Key"); s.keyed && key != "" {
 			m := sha256.Sum256([]byte(key)) == v.fp
 			a.KeyMatch = &m
 		}
@@ -65,11 +65,7 @@ func (s *memStore) Load(r *http.Request, user, service string) (*aiserver.Creden
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	v, ok := s.creds[storeKey(user, service)]
-	if !ok || v.c.Access == "" {
-		if ok {
-			c := aiserver.Credential{ClientID: v.c.ClientID, HostID: v.c.HostID}
-			return &c, nil
-		}
+	if !ok {
 		return nil, nil
 	}
 	if s.keyed {
@@ -108,16 +104,10 @@ func (s *memStore) Save(r *http.Request, user, service string, c *aiserver.Crede
 	return nil
 }
 
-// Delete keeps the Sign in with ChatGPT registration like a host must.
 func (s *memStore) Delete(_ *http.Request, user, service string) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	k := storeKey(user, service)
-	if v, ok := s.creds[k]; ok && service == aiserver.OpenAIOAuth {
-		s.creds[k] = stored{c: aiserver.Credential{ClientID: v.c.ClientID, HostID: v.c.HostID}}
-		return nil
-	}
-	delete(s.creds, k)
+	delete(s.creds, storeKey(user, service))
 	return nil
 }
 

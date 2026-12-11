@@ -57,12 +57,12 @@ type siteEnv struct {
 	site *memSite
 }
 
-// newSiteEnv mounts a handler with doc in its SiteStore, the login services openai-oauth and openai-codex and the
-// user "admin" as the site admin.
+// newSiteEnv mounts a handler with doc in its SiteStore, the login services openai-codex and anthropic-claude-code
+// and the user "admin" as the site admin.
 func newSiteEnv(t *testing.T, doc string, setup func(*aiserver.Config), urls ...map[string]string) *siteEnv {
 	t.Helper()
 	site := &memSite{doc: []byte(doc)}
-	e := newEnvWith(t, false, []string{aiserver.OpenAIOAuth, aiserver.OpenAICodex}, func(c *aiserver.Config) {
+	e := newEnvWith(t, false, []string{aiserver.OpenAICodex, aiserver.ClaudeCode}, func(c *aiserver.Config) {
 		c.SiteStore = site
 		c.Admin = func(_ *http.Request, user string) (bool, error) { return user == "admin", nil }
 		if setup != nil {
@@ -627,14 +627,25 @@ func TestSiteGates(t *testing.T) {
 		t.Fatalf("SiteUse calls = %v", uses)
 	}
 
-	// sign-ins default to openai-oauth only, Allowed applies on top of the toggles
-	e.expect(e.call("alice", http.MethodGet, "/status", ""), http.StatusOK, `"openai-codex":{"kind":"login","enabled":false,"connected":false}`, "codex off by default")
-	e.expect(e.call("alice", http.MethodPost, "/oauth/openai-codex/start", ""), http.StatusForbidden, "oauth_disabled", "toggle off")
-	e.expect(e.call("admin", http.MethodPut, "/admin/site", `{"logins":{"openai-codex":true}}`), http.StatusOK, `"logins":{"openai-codex":true,"openai-oauth":true}`, "codex on")
-	e.expect(e.call("alice", http.MethodPost, "/oauth/openai-codex/start", ""), http.StatusOK, "ABCD-1234", "toggle on")
-	e.allow(aiserver.OpenAIOAuth)
-	e.expect(e.call("alice", http.MethodPost, "/oauth/openai-codex/start", ""), http.StatusForbidden, "oauth_disabled", "Allowed false")
-	e.expect(e.call("admin", http.MethodPut, "/admin/site", `{"logins":{"anthropic-claude-code":true}}`), http.StatusUnprocessableEntity, `"logins.anthropic-claude-code"`, "a sign-in not offered")
+	// sign-ins default to openai-codex only, Allowed applies on top of the toggles
+	e.expect(e.call("alice", http.MethodGet, "/status", ""), http.StatusOK, `"anthropic-claude-code":{"kind":"login","enabled":false,"connected":false}`, "claude off by default")
+	e.expect(e.call("alice", http.MethodPost, "/oauth/anthropic-claude-code/start", ""), http.StatusForbidden, "oauth_disabled", "toggle off")
+	e.expect(e.call("admin", http.MethodPut, "/admin/site", `{"logins":{"anthropic-claude-code":true}}`), http.StatusOK, `"logins":{"anthropic-claude-code":true,"openai-codex":true}`, "claude on")
+	e.expect(e.call("alice", http.MethodPost, "/oauth/anthropic-claude-code/start", ""), http.StatusOK, `"flow":"code"`, "toggle on")
+	e.allow(aiserver.OpenAICodex)
+	e.expect(e.call("alice", http.MethodPost, "/oauth/anthropic-claude-code/start", ""), http.StatusForbidden, "oauth_disabled", "Allowed false")
+	e.expect(e.call("admin", http.MethodPut, "/admin/site", `{"logins":{"google-antigravity":true}}`), http.StatusUnprocessableEntity, `"logins.google-antigravity"`, "a sign-in not offered")
+}
+
+// A stored document may still toggle a login service this package dropped, like openai-oauth. It loads, and a save
+// neither fails on it nor writes it back.
+func TestSiteDropsUnknownLogins(t *testing.T) {
+	e := newSiteEnv(t, `{"version":1,"logins":{"openai-oauth":true,"openai-codex":false}}`, nil)
+	e.expect(e.call("alice", http.MethodGet, "/status", ""), http.StatusOK, `"openai-codex":{"kind":"login","enabled":false,"connected":false}`, "status")
+	e.expect(e.call("admin", http.MethodPut, "/admin/site", `{"logins":{"openai-oauth":true,"openai-codex":true}}`), http.StatusOK, `"logins":{"anthropic-claude-code":false,"openai-codex":true}`, "save")
+	if strings.Contains(e.site.raw(), "openai-oauth") {
+		t.Fatalf("stored document keeps the dropped login: %s", e.site.raw())
+	}
 }
 
 // A 402 of a request without a model, like the admin check's model list, benches the whole key for an hour.

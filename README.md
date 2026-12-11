@@ -66,14 +66,13 @@ Every model vendor the package talks to is a service with a fixed id, listed in 
 | `anthropic-claude-platform` | key | Claude Platform |
 | `google-studio` | key | Google AI Studio |
 | `openrouter` | key | OpenRouter |
-| `openai-oauth` | login | ChatGPT |
-| `openai-codex` | login | ChatGPT (Codex) |
+| `openai-codex` | login | ChatGPT |
 | `anthropic-claude-code` | login | Claude Code |
 | `google-antigravity` | login | Google Antigravity |
 
 Key services take API keys. Login services are subscription sign-ins. The default connection is a sign-in first, then the user's own keys, then the site's keys. The settings list them in the same order.
 
-Connection ids are the service ids for sign-ins and own keys, and `site:<service>` for the site's keys (kind `site`). `createLocalPreferencesStore` renames the connection ids of older versions (`chatgpt`, `codex`, `claude`, `antigravity`, `openai`, `anthropic`, `gemini`) once when it loads.
+Connection ids are the service ids for sign-ins and own keys, and `site:<service>` for the site's keys (kind `site`). `createLocalPreferencesStore` renames the connection ids of older versions (`codex`, `claude`, `antigravity`, `openai`, `anthropic`, `gemini`) once when it loads.
 
 ### Own keys in the browser
 
@@ -124,7 +123,7 @@ The vendors only redirect sign-ins to their own pages, so they run on your serve
 ```go
 h := aiserver.New(aiserver.Config{
 	Prefix:     "/api/ai/",
-	Providers:  []string{aiserver.OpenAIOAuth, aiserver.OpenAICodex, aiserver.ClaudeCode, aiserver.GoogleAntigravity},
+	Providers:  []string{aiserver.OpenAICodex, aiserver.ClaudeCode, aiserver.GoogleAntigravity},
 	User:       func(r *http.Request) (string, error) { return currentUserID(r) },
 	Store:      credentialStore{}, // sign-ins only
 	SiteStore:  siteStore{},       // LoadSite, SaveSite: one JSON document
@@ -224,7 +223,7 @@ OpenRouter keys chat through its Responses API (`/api/v1/responses`, always with
 
 A 402 (no credits) limits the key for the requested model for an hour, for every service, and for the whole key when the request named no model.
 
-The Codex sign-in makes images with `gpt-image-2` through the ChatGPT backend's Codex images endpoint. Sign in with ChatGPT makes none, because OpenAI answers its plan token on the Images API with "This ChatPass credential is not authorized for the requested operation". A service without the feature answers 404 `not_supported`, which the browser reads as no models. Vendor refusals keep their status and code, so a blocked prompt or a rate limit reads as such.
+The Codex sign-in makes images with `gpt-image-2` through the ChatGPT backend's Codex images endpoint. A service without the feature answers 404 `not_supported`, which the browser reads as no models. Vendor refusals keep their status and code, so a blocked prompt or a rate limit reads as such.
 
 While an image model is chosen, the model gets the `generate_image` tool (`prompt`, `size`: `square` | `landscape` | `portrait`, `background`: `opaque` | `transparent`). It runs without asking, saves the image as a chat attachment (`attachment://...`, also in `ctx.files()` for `run_code` and the app's tools), returns the URI with the image, and the chat shows it in the tool call. A click opens it full size with a download button. An app or MCP tool of the same name replaces it.
 
